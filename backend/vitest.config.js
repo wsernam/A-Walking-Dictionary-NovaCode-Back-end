@@ -26,6 +26,14 @@ export default defineConfig({
       // projectRoot '..' escribe las rutas desde la raíz del repo (backend/src/...), que es desde
       // donde SonarQube las resuelve.
       reporter: ['text', 'html', ['lcov', { projectRoot: '..' }]],
+            // Umbrales de cobertura (línea base de calidad, 25-nov-2026). Si la cobertura
+      // baja de estos valores, "npm run test:coverage" falla y el pipeline también.
+      thresholds: {
+        lines: 80,
+        statements: 80,
+        functions: 80,
+        branches: 80,
+      },
     },
   },
 });
