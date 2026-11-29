@@ -11,14 +11,18 @@
 
 import { TarjetaRepository } from '../repositories/TarjetaRepository.js';
 import { MazoRepository } from '../repositories/MazoRepository.js';
-import { AporteRepository } from '../repositories/AporteRepository.js';
-import { InscripcionRepository } from '../repositories/InscripcionRepository.js';
-import { authDeshabilitado } from '../middleware/autenticacionMiddleware.js';
 import { DeduplicacionService } from '../services/DeduplicacionService.js';
 import { CuraduriaService } from '../services/CuraduriaService.js';
 import { ContextoService } from '../services/ContextoService.js';
 import { TarjetaService } from '../services/TarjetaService.js';
 import { leerIdRuta } from '../utils/validacion.js';
+import {
+  registrarPalabra,
+  resolverInscripcionAutora,
+  validarCamposPalabra,
+  validarCamposVerificacion,
+  yaEnviadaPorEstudiante,
+} from './tarjeta/registroTarjeta.js';
 
 export const TarjetaController = {
   /**
@@ -70,123 +74,21 @@ export const TarjetaController = {
       }
 
       // a.2) el estudiante debe estar inscrito (activo) en el curso del mazo y el aporte queda a
-      // su nombre (CA-1.2.1). La inscripción se busca con el usuario del token, no se toma del
-      // body, para que nadie aporte a nombre de otro ni en un curso ajeno. Con DISABLE_AUTH no
-      // hay usuario real, así que solo en ese modo de desarrollo se usa inscripcion_id del body.
-      let inscripcionId;
-      if (authDeshabilitado()) {
-        inscripcionId = inscripcion_id;
-        if (!inscripcionId) {
-          return res.status(400).json({ error: 'inscripcion_id es obligatorio', code: 'REQUIRED_FIELDS_MISSING' });
-        }
-      } else {
-        const inscripcion = await InscripcionRepository.obtenerPorCursoYEstudiante(
-          mazo.curso_id,
-          req.usuario.id_usuario
-        );
-        if (!inscripcion || inscripcion.estado !== 'activa') {
-          return res.status(403).json({
-            error: 'No estás inscrito en el curso de este mazo, así que no puedes registrar palabras en él.',
-            code: 'DECK_NOT_ENROLLED',
-          });
-        }
-        inscripcionId = inscripcion.id_inscripcion;
+      // su nombre (CA-1.2.1).
+      const { inscripcionId, rechazo } = await resolverInscripcionAutora(req, mazo, inscripcion_id);
+      if (rechazo) {
+        return res.status(rechazo.status).json(rechazo.body);
       }
 
-      // b) palabra/traduccion/definicion obligatorios, ejemplo máx. 150 caracteres (CA-1.2.2)
-      const camposFaltantes = [];
-      if (!palabra) camposFaltantes.push('palabra');
-      if (!traduccion) camposFaltantes.push('traduccion');
-      if (!definicion) camposFaltantes.push('definicion');
-      if (camposFaltantes.length > 0) {
-        return res.status(400).json({
-          error: `Los siguientes campos son obligatorios: ${camposFaltantes.join(', ')}`,
-          code: 'REQUIRED_FIELDS_MISSING',
-        });
-      }
-      if (ejemplo && ejemplo.length > 150) {
-        return res.status(400).json({ error: 'El ejemplo no puede superar los 150 caracteres', code: 'FIELD_TOO_LONG' });
+      // b) campos obligatorios, longitudes y tipo (CA-1.2.2)
+      const invalido = validarCamposPalabra({ palabra, traduccion, definicion, ejemplo });
+      if (invalido) {
+        return res.status(invalido.status).json(invalido.body);
       }
 
-      // Longitud máxima según el DER: palabra varchar(150), traduccion varchar(255).
-      // "definicion" es text (sin límite en el DER) y "estado" lo fuerza el controlador
-      // más abajo, así que ninguna de las dos se valida aquí.
-      const erroresLongitud = [];
-      if (palabra.length > 150) {
-        erroresLongitud.push(
-          `El campo palabra no puede superar 150 caracteres (tiene ${palabra.length} caracteres).`
-        );
-      }
-      if (traduccion.length > 255) {
-        erroresLongitud.push(
-          `El campo traduccion no puede superar 255 caracteres (tiene ${traduccion.length} caracteres).`
-        );
-      }
-      if (erroresLongitud.length > 0) {
-        return res.status(400).json({ error: erroresLongitud.join(' '), code: 'FIELD_TOO_LONG' });
-      }
-
-      const fechaAporte = new Date();
-
-      // c) buscar duplicado en el mazo (HU-1.3)
-      if (typeof palabra !== 'string') {
-        return res.status(400).json({
-          error: 'palabra debe ser una cadena de texto',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-      const tarjetaExistente = await DeduplicacionService.buscarDuplicado(mazoId, palabra);
-
-      if (!tarjetaExistente) {
-        // d) sin duplicado: crea tarjeta nueva "pendiente_revision" + aporte (CA-1.2.1)
-        const tarjetaNueva = await TarjetaRepository.crear({
-          mazo_id: mazoId,
-          palabra: DeduplicacionService.normalizarPalabra(palabra),
-          traduccion,
-          definicion,
-          ejemplo: ejemplo ?? null,
-          estado: 'pendiente_revision',
-          fecha_creacion: fechaAporte,
-          fecha_revision: null,
-        });
-        const aporte = await AporteRepository.crear({
-          tarjeta_id: tarjetaNueva.id_tarjeta,
-          inscripcion_id: inscripcionId,
-          traduccion_aportada: traduccion,
-          definicion_aportada: definicion,
-          ejemplo_aportado: ejemplo ?? null,
-          tipo_aporte: 'creada',
-          fecha_aporte: fechaAporte,
-        });
-        return res.status(201).json({ resultado: 'creada', tarjeta: tarjetaNueva, aporte });
-      }
-
-      // e.0) si el mismo estudiante ya envió esta palabra en el mazo, no se cuenta de nuevo
-      // (ni como coautoría ni como acepción): se rechaza con 409 para que el front se lo advierta.
-      if (await AporteRepository.existeDeInscripcionEnTarjeta(tarjetaExistente.id_tarjeta, inscripcionId)) {
-        return res.status(409).json({
-          error: 'Ya enviaste esta palabra en este mazo.',
-          code: 'CARD_ALREADY_SUBMITTED',
-        });
-      }
-
-      // e)/f) hay duplicado: resolver coautoría (CA-1.3.1) vs. acepción adicional (CA-1.3.2).
-      // En ambos casos NO se crea una tarjeta nueva -el índice único (mazo_id, palabra) del DER
-      // lo impide-; se registra un aporte adicional sobre la tarjeta existente, sin sobrescribirla.
-      const resolucion = DeduplicacionService.resolverAporte(tarjetaExistente, definicion, ejemplo ?? null);
-
-      const aporte = await AporteRepository.crear({
-        tarjeta_id: tarjetaExistente.id_tarjeta,
-        inscripcion_id: inscripcionId,
-        traduccion_aportada: traduccion,
-        definicion_aportada: definicion,
-        ejemplo_aportado: ejemplo ?? null,
-        tipo_aporte: resolucion.tipo,
-        fecha_aporte: fechaAporte,
-      });
-
-      // g) "resultado" le indica al frontend qué aviso mostrar (CA-1.3.4)
-      return res.status(201).json({ resultado: resolucion.tipo, tarjeta: tarjetaExistente, aporte });
+      // c) a g) duplicado, tarjeta nueva o aporte adicional (HU-1.2, HU-1.3)
+      const { status, body } = await registrarPalabra({ mazoId, inscripcionId, palabra, traduccion, definicion, ejemplo });
+      return res.status(status).json(body);
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -216,33 +118,9 @@ export const TarjetaController = {
       if (!Number.isSafeInteger(mazoId) || mazoId < 1 || mazoId > 2147483647) {
         return res.status(400).json({ error: 'mazo_id inválido', code: 'INVALID_ID' });
       }
-      if (!palabra) {
-        return res.status(400).json({ error: 'El campo palabra es obligatorio', code: 'REQUIRED_FIELDS_MISSING' });
-      }
-
-      if (typeof palabra !== 'string') {
-        return res.status(400).json({
-          error: 'palabra debe ser una cadena de texto',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-
-      if (typeof definicion !== 'string') {
-        return res.status(400).json({
-          error: 'definicion debe ser una cadena de texto',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-
-      if (
-        ejemplo !== undefined &&
-        ejemplo !== null &&
-        typeof ejemplo !== 'string'
-      ) {
-        return res.status(400).json({
-          error: 'ejemplo debe ser una cadena de texto o null',
-          code: 'INVALID_FIELD_TYPE',
-        });
+      const invalido = validarCamposVerificacion({ palabra, definicion, ejemplo });
+      if (invalido) {
+        return res.status(invalido.status).json(invalido.body);
       }
 
       const tarjetaExistente = await DeduplicacionService.buscarDuplicado(mazoId, palabra);
@@ -253,21 +131,8 @@ export const TarjetaController = {
 
       const resolucion = DeduplicacionService.resolverAporte(tarjetaExistente, definicion, ejemplo ?? null);
 
-      // ya_enviada: el estudiante de la sesión ya tiene un aporte sobre esta palabra en el mazo
-      // (el front le avisa que no se cuenta otra vez). Sin sesión de estudiante inscrito, false.
-      let yaEnviada = false;
-      if (req.usuario?.id_usuario) {
-        const mazo = await MazoRepository.obtenerPorId(mazoId);
-        const inscripcion = mazo
-          ? await InscripcionRepository.obtenerPorCursoYEstudiante(mazo.curso_id, req.usuario.id_usuario)
-          : null;
-        if (inscripcion) {
-          yaEnviada = await AporteRepository.existeDeInscripcionEnTarjeta(
-            tarjetaExistente.id_tarjeta,
-            inscripcion.id_inscripcion
-          );
-        }
-      }
+      // ya_enviada: el estudiante de la sesión ya envió esta palabra en el mazo (CA-1.3.4).
+      const yaEnviada = await yaEnviadaPorEstudiante(req, mazoId, tarjetaExistente);
 
       return res.status(200).json({
         duplicado: true,

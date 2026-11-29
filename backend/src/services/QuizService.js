@@ -28,9 +28,7 @@
  *   no especifica ninguna escala. Supuesto pendiente de validar con la docente.
  */
 
-import { randomInt } from 'node:crypto';
 import { CursoRepository } from '../repositories/CursoRepository.js';
-import { InscripcionRepository } from '../repositories/InscripcionRepository.js';
 import { MazoRepository } from '../repositories/MazoRepository.js';
 import { QuizRepository } from '../repositories/QuizRepository.js';
 import { PreguntaQuizRepository } from '../repositories/PreguntaQuizRepository.js';
@@ -38,13 +36,9 @@ import { ResultadoQuizRepository } from '../repositories/ResultadoQuizRepository
 import { RespuestaQuizRepository } from '../repositories/RespuestaQuizRepository.js';
 import { TarjetaRepository } from '../repositories/TarjetaRepository.js';
 import { errorApi } from '../utils/codigosError.js';
-import { ID_MAXIMO } from '../utils/validacion.js';
-
-/** @brief Margen (ms) que se tolera al recibir un envío tras vencer el tiempo/cierre (latencia). */
-const MARGEN_ENVIO_MS = 30 * 1000;
-
-/** @brief Máximo de caracteres de quiz.titulo (columna VARCHAR(200)). */
-const MAX_TITULO = 200;
+import { barajar, construirPregunta, normalizar, sinClaveDeRespuesta } from './quiz/preguntasQuiz.js';
+import { errorReintento, validarDatosGeneracion, verificarInscripcion } from './quiz/validacionQuiz.js';
+import { MARGEN_ENVIO_MS, calcularTiempos, calificar } from './quiz/calificacionQuiz.js';
 
 /** @brief Traducciones distintas mínimas para que toda pregunta tenga 1 correcta + 3 distractores. */
 const MIN_TRADUCCIONES_DISTINTAS = 4;
@@ -59,122 +53,6 @@ const MIN_TRADUCCIONES_DISTINTAS = 4;
  */
 function error(status, code, message) {
   return errorApi(status, code, message);
-}
-
-/**
- * @brief CA-3.2.3: construye el error 409 de reintento con el resumen del envío previo adjunto
- * (`err.resultado` y `err.respuestas`), que el controlador devuelve en el body.
- * @param {import('../models/ResultadoQuiz.js').ResultadoQuiz} resultadoPrevio - Resultado ya
- * registrado para ese quiz y estudiante.
- * @return {Promise<Error>} Error con status 409 y el resumen previo.
- */
-async function errorReintento(resultadoPrevio) {
-  const err = error(409, 'QUIZ_ALREADY_SUBMITTED', 'Ya enviaste este quiz. No se permite un nuevo intento.');
-  err.resultado = resultadoPrevio;
-  err.respuestas = await RespuestaQuizRepository.listarPorResultado(resultadoPrevio.id_resultado);
-  return err;
-}
-
-/**
- * @brief Verifica que el estudiante esté inscrito en el curso del quiz.
- * @param {import('../models/Quiz.js').Quiz} quiz - Quiz que se quiere consultar o responder.
- * @param {number} estudiante_id - id_usuario del estudiante autenticado.
- * @return {Promise<void>}
- * @throws {Error} status 403 si no existe inscripción para (quiz.curso_id, estudiante_id).
- */
-async function verificarInscripcion(quiz, estudiante_id) {
-  const inscripcion = await InscripcionRepository.obtenerPorCursoYEstudiante(quiz.curso_id, estudiante_id);
-  if (!inscripcion) {
-    throw error(403, 'QUIZ_NOT_ENROLLED', 'No estás inscrito en el curso de este quiz');
-  }
-}
-
-/**
- * @brief Recorta una pregunta para el estudiante: sin `respuesta_correcta` ni `tarjeta_id` (con
- * la tarjeta se podría consultar la traducción).
- * @param {import('../models/PreguntaQuiz.js').PreguntaQuiz} pregunta - Pregunta completa.
- * @return {Object} { id_pregunta, tipo_pregunta, enunciado, opcion_a..d, orden }.
- */
-function sinClaveDeRespuesta({ id_pregunta, tipo_pregunta, enunciado, opcion_a, opcion_b, opcion_c, opcion_d, orden }) {
-  return { id_pregunta, tipo_pregunta, enunciado, opcion_a, opcion_b, opcion_c, opcion_d, orden };
-}
-
-/**
- * @brief Indica si un valor es un entero mayor o igual a 1 (acepta números o strings numéricos,
- * como llegan desde un formulario).
- * @param {*} valor - Valor a validar.
- * @return {boolean} true si `Number(valor)` es un entero >= 1.
- */
-function esEnteroPositivo(valor) {
-  const n = Number(valor);
-  // Tope de INT en PostgreSQL: un id mayor llegaba a la base de datos y respondía 500
-  // ("out of range for type integer", fuzzing Schemathesis, rol docente).
-  return valor !== '' && valor !== null && Number.isInteger(n) && n >= 1 && n <= ID_MAXIMO;
-}
-
-/**
- * @brief Baraja un arreglo sin mutar el original (algoritmo Fisher-Yates).
- * @param {Array} arreglo - Arreglo a barajar.
- * @return {Array} Copia nueva de `arreglo` en orden aleatorio.
- */
-function barajar(arreglo) {
-  const copia = [...arreglo];
-  for (let i = copia.length - 1; i > 0; i -= 1) {
-    // Auditoría OWASP H-11: aleatoriedad criptográfica (node:crypto) en lugar de Math.random.
-    const j = randomInt(i + 1);
-    [copia[i], copia[j]] = [copia[j], copia[i]];
-  }
-  return copia;
-}
-
-/**
- * @brief Normaliza una traducción para compararla sin distinguir mayúsculas ni espacios sobrantes.
- * @param {string} texto - Traducción a normalizar.
- * @return {string} Texto en minúsculas y sin espacios al inicio ni al final.
- */
-function normalizar(texto) {
-  return String(texto).trim().toLowerCase();
-}
-
-/**
- * @brief Construye una pregunta de opción múltiple para una tarjeta, con distractores
- * aleatorios tomados del resto del pool de tarjetas aprobadas (CA-3.1.2), sin repetir opciones.
- * @param {import('../models/Tarjeta.js').Tarjeta} tarjetaObjetivo - Tarjeta sobre la que se
- * pregunta; su traducción es la respuesta correcta.
- * @param {import('../models/Tarjeta.js').Tarjeta[]} poolCompleto - Todas las tarjetas
- * aprobadas del rango del quiz, de donde se toman los distractores.
- * @param {number} orden - Posición de esta pregunta dentro del quiz (1-indexado).
- * @return {Object} Datos listos para PreguntaQuizRepository.crear() (sin quiz_id, que lo
- * agrega quien llama): { tarjeta_id, tipo_pregunta, enunciado, opcion_a..d,
- * respuesta_correcta, orden }.
- */
-function construirPregunta(tarjetaObjetivo, poolCompleto, orden) {
-  // CA-3.1.2 "sin repetir opciones": se descartan traducciones iguales a la correcta y también
-  // iguales entre sí (dos tarjetas distintas pueden compartir traducción).
-  const vistas = new Set([normalizar(tarjetaObjetivo.traduccion)]);
-  const distractores = [];
-  for (const candidata of barajar(poolCompleto)) {
-    if (distractores.length === 3) break;
-    const clave = normalizar(candidata.traduccion);
-    if (candidata.id_tarjeta === tarjetaObjetivo.id_tarjeta || vistas.has(clave)) continue;
-    vistas.add(clave);
-    distractores.push(candidata);
-  }
-
-  const opciones = barajar([tarjetaObjetivo.traduccion, ...distractores.map((t) => t.traduccion)]);
-  const [opcion_a = null, opcion_b = null, opcion_c = null, opcion_d = null] = opciones;
-
-  return {
-    tarjeta_id: tarjetaObjetivo.id_tarjeta,
-    tipo_pregunta: 'seleccion_multiple',
-    enunciado: `¿Cuál es la traducción correcta de "${tarjetaObjetivo.palabra}"?`,
-    opcion_a,
-    opcion_b,
-    opcion_c,
-    opcion_d,
-    respuesta_correcta: tarjetaObjetivo.traduccion,
-    orden,
-  };
 }
 
 export const QuizService = {
@@ -234,60 +112,8 @@ export const QuizService = {
    * el curso o algún mazo_id no existe, o si un mazo no pertenece al curso.
    */
   async generar(datos) {
-    const {
-      curso_id,
-      titulo,
-      mazo_ids,
-      fecha_apertura,
-      fecha_cierre,
-      tiempo_limite_min,
-      cantidad_preguntas,
-    } = datos;
-
-    const camposFaltantes = [];
-    if (!curso_id) camposFaltantes.push('curso_id');
-    if (!titulo) camposFaltantes.push('titulo');
-    if (!Array.isArray(mazo_ids) || mazo_ids.length === 0) camposFaltantes.push('mazo_ids');
-    if (!fecha_apertura) camposFaltantes.push('fecha_apertura');
-    if (!fecha_cierre) camposFaltantes.push('fecha_cierre');
-    if (!tiempo_limite_min) camposFaltantes.push('tiempo_limite_min');
-    if (camposFaltantes.length > 0) {
-      throw error(400, 'REQUIRED_FIELDS_MISSING', `Los siguientes campos son obligatorios: ${camposFaltantes.join(', ')}`);
-    }
-
-    if (!esEnteroPositivo(curso_id)) {
-      throw error(400, 'INVALID_ID', 'curso_id debe ser un número entero mayor o igual a 1');
-    }
-    if (String(titulo).length > MAX_TITULO) {
-      throw error(400, 'QUIZ_INVALID_TITLE', `titulo debe tener máximo ${MAX_TITULO} caracteres`);
-    }
-    if (Number.isNaN(new Date(fecha_apertura).getTime())) {
-      throw error(400, 'QUIZ_INVALID_DATES', 'fecha_apertura no es una fecha válida');
-    }
-    if (Number.isNaN(new Date(fecha_cierre).getTime())) {
-      throw error(400, 'QUIZ_INVALID_DATES', 'fecha_cierre no es una fecha válida');
-    }
-    if (new Date(fecha_cierre) <= new Date(fecha_apertura)) {
-      throw error(400, 'QUIZ_INVALID_DATES', 'fecha_cierre debe ser posterior a fecha_apertura');
-    }
-    if (!esEnteroPositivo(tiempo_limite_min)) {
-      throw error(400, 'QUIZ_INVALID_TIME_LIMIT', 'tiempo_limite_min debe ser un número entero mayor o igual a 1');
-    }
-    // La ventana se valida después de tiempo_limite_min para comparar contra un entero válido.
-    const ventanaMin = (new Date(fecha_cierre) - new Date(fecha_apertura)) / 60000;
-    if (ventanaMin < Number(tiempo_limite_min)) {
-      throw error(
-        400,
-        'QUIZ_WINDOW_TOO_SHORT',
-        `La ventana entre fecha_apertura y fecha_cierre (${Math.floor(ventanaMin)} min) debe ser mayor o igual a tiempo_limite_min (${tiempo_limite_min} min)`
-      );
-    }
-    if (cantidad_preguntas !== undefined && cantidad_preguntas !== null && !esEnteroPositivo(cantidad_preguntas)) {
-      throw error(400, 'QUIZ_INVALID_QUESTION_COUNT', 'cantidad_preguntas debe ser un número entero mayor o igual a 1');
-    }
-    if (!mazo_ids.every(esEnteroPositivo)) {
-      throw error(400, 'QUIZ_INVALID_DECK_IDS', 'mazo_ids debe contener solo ids de mazo (enteros mayores o iguales a 1)');
-    }
+    validarDatosGeneracion(datos);
+    const { curso_id, titulo, mazo_ids, fecha_apertura, fecha_cierre, tiempo_limite_min, cantidad_preguntas } = datos;
 
     // Un mismo mazo repetido en mazo_ids se cuenta una sola vez (quiz_mazo tiene pk (quiz_id, mazo_id)).
     const mazoIdsUnicos = [...new Set(mazo_ids.map(Number))];
@@ -414,45 +240,15 @@ export const QuizService = {
       throw error(404, 'QUIZ_NO_QUESTIONS', 'El quiz no tiene preguntas generadas todavía');
     }
 
-    // CA-3.2.1: el temporizador vive en el frontend; aquí simplemente se califica lo que haya
-    // llegado (las preguntas sin respuesta contestada a tiempo cuentan como incorrectas).
-    let aciertos = 0;
-    const detalle = preguntas.map((pregunta) => {
-      const respuestaCliente = respuestas.find((r) => Number(r.pregunta_id) === pregunta.id_pregunta);
-      const respuesta_estudiante = respuestaCliente?.respuesta_estudiante ?? null;
-      const es_correcta = respuesta_estudiante !== null && respuesta_estudiante === pregunta.respuesta_correcta;
-      if (es_correcta) aciertos += 1;
-      return { pregunta_id: pregunta.id_pregunta, respuesta_estudiante, es_correcta };
-    });
-
-    const puntaje_maximo = preguntas.length;
-    const puntaje_obtenido = aciertos;
-    // NOTA (supuesto pendiente de validar con la docente): el backlog no especifica la escala
-    // de "calificacion". Se usa 0.0-5.0 (convención académica colombiana estándar) hasta que se
-    // confirme otra escala.
-    const calificacion = Number(((puntaje_obtenido / puntaje_maximo) * 5).toFixed(2));
+    const { detalle, puntaje_obtenido, puntaje_maximo, calificacion } = calificar(preguntas, respuestas);
 
     const fecha_envio = ahora;
-    const fecha_inicio_final = fecha_inicio
-      ? new Date(fecha_inicio)
-      : new Date(fecha_envio.getTime() - (Number(tiempo_empleado_seg) || 0) * 1000);
-
-    // CA-3.2.1: control de tiempo del lado del servidor. Si el quiz tiene tiempo límite y el
-    // cliente informa cuándo empezó (fecha_inicio) o cuánto tardó (tiempo_empleado_seg), se
-    // rechaza el envío que exceda el límite más el margen de red. Un envío dentro del margen
-    // (el autoenvío al agotarse el tiempo) se califica con lo contestado hasta el momento.
-    // Limitación: fecha_inicio / tiempo_empleado_seg los informa el cliente; sin un registro de
-    // inicio en servidor (el backlog solo documenta POST /quizzes/:id/submit) no se pueden
-    // verificar de forma inviolable. Supuesto pendiente de validar con el equipo.
-    let tiempoEmpleadoFinal = tiempo_empleado_seg ?? null;
-    if (quiz.tiempo_limite_min && (fecha_inicio || tiempo_empleado_seg != null)) {
-      const limiteMs = quiz.tiempo_limite_min * 60 * 1000;
-      const transcurridoMs = fecha_envio.getTime() - fecha_inicio_final.getTime();
-      if (transcurridoMs > limiteMs + MARGEN_ENVIO_MS) {
-        throw error(400, 'QUIZ_TIME_EXPIRED', `Se agotó el tiempo límite de ${quiz.tiempo_limite_min} minutos; el envío fue rechazado`);
-      }
-      tiempoEmpleadoFinal = Math.min(Math.round(transcurridoMs / 1000), quiz.tiempo_limite_min * 60);
-    }
+    const { fecha_inicio: fecha_inicio_final, tiempo_empleado_seg: tiempoEmpleadoFinal } = calcularTiempos(
+      quiz,
+      fecha_envio,
+      fecha_inicio,
+      tiempo_empleado_seg
+    );
 
     // resultado_quiz y respuesta_quiz se guardan en una sola transacción: si algo falla no queda
     // un resultado sin desglose que bloquee al estudiante con un 409 (CA-3.2.3).
