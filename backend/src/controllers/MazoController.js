@@ -11,7 +11,8 @@ import { MazoRepository } from '../repositories/MazoRepository.js';
 import { ContextoService } from '../services/ContextoService.js';
 import { ExportarPDFService } from '../services/ExportarPDFService.js';
 import { authDeshabilitado } from '../middleware/autenticacionMiddleware.js';
-import { esFechaValida, esIdValido, leerIdRuta } from '../utils/validacion.js';
+import { leerIdRuta } from '../utils/validacion.js';
+import { mezclarCamposEditables, validarMazoEditado, validarMazoNuevo } from './mazo/validacionMazo.js';
 
 /** @brief SQLSTATE de PostgreSQL para una foreign key violada (foreign_key_violation). */
 const PG_FOREIGN_KEY_VIOLATION = '23503';
@@ -60,98 +61,12 @@ export const MazoController = {
   // Si se confirma que NO se necesita id_docente, borrar este comentario.
   async crear(req, res) {
     try {
-      const {
-        curso_id,
-        nombre_lectura,
-        semana,
-        autor,
-        variante_regional_predeterminada,
-        fecha_apertura,
-        fecha_cierre,
-      } = req.body;
       const docente_id = authDeshabilitado() ? req.body.docente_id : req.usuario.id_usuario;
 
-      // CA-1.1.2: nombre de la lectura y semana son obligatorios.
-      // autor, docente_id, fecha_apertura y fecha_cierre también son NOT NULL en el DER
-      // (init.sql) y el cliente debe enviarlos, si no el INSERT fallaría con 500.
-      const camposFaltantes = [];
-      // curso_id también es NOT NULL en el DER (D-09); sin esta validación el INSERT respondía 500.
-      if (curso_id === undefined || curso_id === null || curso_id === '') camposFaltantes.push('curso_id');
-      if (!nombre_lectura) camposFaltantes.push('nombre_lectura');
-      if (semana === undefined || semana === null || semana === '') camposFaltantes.push('semana');
-      if (!autor) camposFaltantes.push('autor');
-      if (docente_id === undefined || docente_id === null || docente_id === '') camposFaltantes.push('docente_id');
-      if (!fecha_apertura) camposFaltantes.push('fecha_apertura');
-      if (!fecha_cierre) camposFaltantes.push('fecha_cierre');
-      if (camposFaltantes.length > 0) {
-        return res.status(400).json({
-          error: `Los siguientes campos son obligatorios: ${camposFaltantes.join(', ')}`,
-          code: 'REQUIRED_FIELDS_MISSING',
-        });
-      }
-
-      if (
-        typeof nombre_lectura !== 'string' ||
-        typeof autor !== 'string' ||
-        typeof fecha_apertura !== 'string' ||
-        typeof fecha_cierre !== 'string'
-      ) {
-        return res.status(400).json({
-          error: 'Los campos de texto y fecha deben tener el tipo esperado',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-      if (
-        !Number.isSafeInteger(semana) ||
-        semana < 1 ||
-        semana > 2147483647
-      ) {
-        return res.status(400).json({
-          error: 'semana debe ser un entero positivo valido',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-      if (!esIdValido(curso_id)) {
-        return res.status(400).json({ error: 'curso_id debe ser un entero positivo valido', code: 'INVALID_ID' });
-      }
-      if (!esFechaValida(fecha_apertura) || !esFechaValida(fecha_cierre)) {
-        return res.status(400).json({
-          error: 'fecha_apertura y fecha_cierre deben ser fechas validas (AAAA-MM-DD)',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-      if (
-        variante_regional_predeterminada !== undefined &&
-        variante_regional_predeterminada !== null &&
-        typeof variante_regional_predeterminada !== 'string'
-      ) {
-        return res.status(400).json({
-          error: 'variante_regional_predeterminada debe ser una cadena de texto',
-          code: 'INVALID_FIELD_TYPE',
-        });
-      }
-
-      // Longitud máxima según el DER: nombre_lectura varchar(200), autor varchar(150),
-      // variante_regional_predeterminada varchar(100). "estado" no se valida aquí porque
-      // el controlador lo fuerza a 'abierto' más abajo, no lo recibe del cliente.
-      const erroresLongitud = [];
-      if (nombre_lectura.length > 200) {
-        erroresLongitud.push(
-          `El campo nombre_lectura no puede superar 200 caracteres (tiene ${nombre_lectura.length} caracteres).`
-        );
-      }
-      if (autor.length > 150) {
-        erroresLongitud.push(
-          `El campo autor no puede superar 150 caracteres (tiene ${autor.length} caracteres).`
-        );
-      }
-      if (variante_regional_predeterminada && variante_regional_predeterminada.length > 100) {
-        erroresLongitud.push(
-          `El campo variante_regional_predeterminada no puede superar 100 caracteres (tiene ${variante_regional_predeterminada.length} caracteres).`
-        );
-      }
-      if (erroresLongitud.length > 0) {
-        return res.status(400).json({ error: erroresLongitud.join(' '), code: 'FIELD_TOO_LONG' });
+      // CA-1.1.2 + columnas NOT NULL del DER, tipos y longitudes máximas.
+      const invalido = validarMazoNuevo(req.body, docente_id);
+      if (invalido) {
+        return res.status(invalido.status).json(invalido.body);
       }
 
       // Se descarta explícitamente cualquier fecha_creacion que venga del body:
@@ -245,48 +160,12 @@ export const MazoController = {
         return res.status(403).json({ error: 'Solo el docente dueño puede editar este mazo', code: 'DECK_NOT_OWNER' });
       }
 
-      const CAMPOS_EDITABLES = [
-        'nombre_lectura',
-        'autor',
-        'semana',
-        'variante_regional_predeterminada',
-        'fecha_apertura',
-        'fecha_cierre',
-      ];
-      const datos = { ...mazoActual };
-      for (const campo of CAMPOS_EDITABLES) {
-        if (req.body[campo] !== undefined) datos[campo] = req.body[campo];
-      }
+      const datos = mezclarCamposEditables(mazoActual, req.body);
 
-      // CA-1.1.2: nombre de la lectura y semana (y autor, NOT NULL en el DER) obligatorios.
-      const camposFaltantes = [];
-      if (!datos.nombre_lectura) camposFaltantes.push('nombre_lectura');
-      if (datos.semana === undefined || datos.semana === null || datos.semana === '') camposFaltantes.push('semana');
-      if (!datos.autor) camposFaltantes.push('autor');
-      if (!datos.fecha_apertura) camposFaltantes.push('fecha_apertura');
-      if (!datos.fecha_cierre) camposFaltantes.push('fecha_cierre');
-      if (camposFaltantes.length > 0) {
-        return res.status(400).json({
-          error: `Los siguientes campos son obligatorios: ${camposFaltantes.join(', ')}`,
-          code: 'REQUIRED_FIELDS_MISSING',
-        });
-      }
-
-      const erroresLongitud = [];
-      if (String(datos.nombre_lectura).length > 200) {
-        erroresLongitud.push('El campo nombre_lectura no puede superar 200 caracteres.');
-      }
-      if (String(datos.autor).length > 150) {
-        erroresLongitud.push('El campo autor no puede superar 150 caracteres.');
-      }
-      if (
-        datos.variante_regional_predeterminada &&
-        String(datos.variante_regional_predeterminada).length > 100
-      ) {
-        erroresLongitud.push('El campo variante_regional_predeterminada no puede superar 100 caracteres.');
-      }
-      if (erroresLongitud.length > 0) {
-        return res.status(400).json({ error: erroresLongitud.join(' '), code: 'FIELD_TOO_LONG' });
+      // CA-1.1.2 y longitudes del DER, igual que en crear.
+      const invalido = validarMazoEditado(datos);
+      if (invalido) {
+        return res.status(invalido.status).json(invalido.body);
       }
 
       const mazo = await MazoRepository.actualizar(id, datos);
