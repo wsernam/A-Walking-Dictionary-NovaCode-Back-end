@@ -5,11 +5,13 @@ name: Pruebas de carga (k6 y JMeter)
 # El paso "Verificar que es un entorno de pruebas" corta el job si el objetivo o la base no son locales.
 #
 # Cuándo corre:
-#  - pull_request que toque backend/pruebas-carga/** o este archivo: SOLO el smoke (rápido, ~2 min),
-#    para que los scripts no se rompan sin que nadie lo note.
-#  - workflow_dispatch (botón "Run workflow"): todos o el escenario que se elija.
-#  - schedule: todos los martes 10:00 (hora Colombia), para tener una serie en el tiempo.
-#  No corre en cada push/PR a propósito: la suite completa dura ~25 min.
+#  - pull_request hacia develop: los escenarios OBLIGATORIOS (smoke, carga-40 y pico-quiz; ~8-10 min,
+#    corren en paralelo). Si uno falla, el PR queda en rojo.
+#  - push a develop (al fusionar), schedule (martes 10:00 hora Colombia) y workflow_dispatch con
+#    "todos": la suite completa (~25 min), con estrés, DoS, la variante de límites reales y JMeter.
+#    Esos escenarios son informativos y pesan más, por eso no corren en cada PR.
+#  - workflow_dispatch (botón "Run workflow", disponible cuando el archivo ya está en la rama por
+#    defecto): todos o el escenario que se elija.
 #
 # Resultados: cada escenario sube su artefacto (carga-<escenario>) con el JSON de k6 y la salida de
 # consola. El job "informe" junta todo y escribe la tabla (escenario, VUs, p95, % de errores) en la
@@ -39,9 +41,8 @@ on:
     - cron: '0 15 * * 2' # martes 10:00 hora Colombia
   pull_request:
     branches: [develop]
-    paths:
-      - 'backend/pruebas-carga/**'
-      - '.github/workflows/pruebas-carga.yml'
+  push:
+    branches: [develop]
 
 permissions:
   contents: read
@@ -75,12 +76,13 @@ jobs:
             {"escenario":"estres","script":"estres.js","informativo":true,"global":"1000000"},
             {"escenario":"dos-local","script":"dos-local.js","informativo":true,"global":"1000000"}
           ]'
-          if [ "$EVENTO" = "pull_request" ]; then SEL=smoke
+          if [ "$EVENTO" = "pull_request" ]; then SEL=pr
           elif [ "$EVENTO" = "workflow_dispatch" ]; then SEL="$ELEGIDO"
           else SEL=todos
           fi
 
           if [ "$SEL" = "todos" ]; then M=$(echo "$TODOS" | jq -c .)
+          elif [ "$SEL" = "pr" ]; then M=$(echo "$TODOS" | jq -c '[.[] | select(.informativo == false)]')
           elif [ "$SEL" = "jmeter" ]; then M='[]'
           else M=$(echo "$TODOS" | jq -c --arg s "$SEL" '[.[] | select(.escenario == $s)]')
           fi
