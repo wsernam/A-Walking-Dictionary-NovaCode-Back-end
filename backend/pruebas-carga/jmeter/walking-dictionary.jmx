@@ -1,0 +1,600 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+<hashTree>
+<TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="A Walking Dictionary - carga y DoS local (JMeter)" enabled="true">
+<stringProp name="TestPlan.comments">SOLO LOCAL. CLI: jmeter -n -t walking-dictionary.jmx -JJWT_SECRET=... -l resultados/x.jtl -e -o resultados/x-html</stringProp>
+<boolProp name="TestPlan.functional_mode">false</boolProp>
+<boolProp name="TestPlan.serialize_threadgroups">true</boolProp>
+<elementProp name="TestPlan.user_defined_variables" elementType="Arguments" guiclass="ArgumentsPanel" testclass="Arguments" testname="Variables">
+<collectionProp name="Arguments.arguments">
+<elementProp name="HOST" elementType="Argument">
+<stringProp name="Argument.name">HOST</stringProp>
+<stringProp name="Argument.value">${__P(host,localhost)}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+<elementProp name="PORT" elementType="Argument">
+<stringProp name="Argument.name">PORT</stringProp>
+<stringProp name="Argument.value">${__P(port,5000)}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+</TestPlan>
+<hashTree>
+<ConfigTestElement guiclass="HttpDefaultsGui" testclass="ConfigTestElement" testname="Valores por defecto HTTP" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.domain">${HOST}</stringProp>
+<stringProp name="HTTPSampler.port">${PORT}</stringProp>
+<stringProp name="HTTPSampler.protocol">http</stringProp>
+<stringProp name="HTTPSampler.connect_timeout">5000</stringProp>
+<stringProp name="HTTPSampler.response_timeout">30000</stringProp>
+</ConfigTestElement>
+<hashTree/>
+<SetupThreadGroup guiclass="SetupThreadGroupGui" testclass="SetupThreadGroup" testname="setUp: guardia local y quiz del pico" enabled="true">
+<stringProp name="ThreadGroup.on_sample_error">stoptest</stringProp>
+<elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController">
+<boolProp name="LoopController.continue_forever">false</boolProp>
+<stringProp name="LoopController.loops">1</stringProp>
+</elementProp>
+<stringProp name="ThreadGroup.num_threads">1</stringProp>
+<stringProp name="ThreadGroup.ramp_time">1</stringProp>
+<boolProp name="ThreadGroup.scheduler">false</boolProp>
+</SetupThreadGroup>
+<hashTree>
+<JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="Guardia: solo localhost" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">// Candado: JMeter solo se usa contra la máquina local (Render y Supabase prohíben carga/estrés/DoS).
+def host = vars.get('HOST')
+if (!(host in ['localhost', '127.0.0.1', '::1', 'host.docker.internal'])) {
+  SampleResult.setSuccessful(false)
+  SampleResult.setResponseCode('ABORTADO')
+  SampleResult.setResponseMessage('HOST=' + host + ' no es local. Prueba abortada.')
+} else {
+  SampleResult.setSuccessful(true)
+  SampleResult.setResponseCodeOK()
+  SampleResult.setResponseMessage('HOST local: ' + host)
+}
+</stringProp>
+</JSR223Sampler>
+<hashTree/>
+<JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Firmar JWT docente" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import java.util.Base64
+// Firma el JWT igual que AutenticacionService.emitirSesion (HS256). Secreto: -JJWT_SECRET=...
+if (vars.get('token') == null) {
+  def b64 = { byte[] b -&gt; Base64.getUrlEncoder().withoutPadding().encodeToString(b) }
+  def secret = props.get('JWT_SECRET')
+  if (!secret) { throw new IllegalStateException('Falta -JJWT_SECRET=&lt;el mismo del backend local&gt;') }
+  long now = (System.currentTimeMillis() / 1000) as long
+  int n = ctx.getThreadNum() + 1
+  int uid = 1
+  def head = b64('{"alg":"HS256","typ":"JWT"}'.getBytes('UTF-8'))
+  def claims = '{"id_usuario":' + uid + ',"email":"ana.docente@unicauca.edu.co","rol":"docente","iat":' + now + ',"exp":' + (now + 14400) + '}'
+  def body = b64(claims.getBytes('UTF-8'))
+  def mac = Mac.getInstance('HmacSHA256')
+  mac.init(new SecretKeySpec(secret.getBytes('UTF-8'), 'HmacSHA256'))
+  def sig = b64(mac.doFinal((head + '.' + body).getBytes('UTF-8')))
+  vars.put('token', head + '.' + body + '.' + sig)
+  vars.put('uid', String.valueOf(uid))
+}
+</stringProp>
+</JSR223PreProcessor>
+<hashTree/>
+<JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Armar cuerpo del quiz" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">// Arma el cuerpo de POST /quizzes/generate. El quiz abre en APERTURA_SEG segundos (-JAPERTURA_SEG=15).
+def ahora = System.currentTimeMillis()
+def fmt = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+fmt.setTimeZone(TimeZone.getTimeZone('UTC'))
+long apertura = Integer.parseInt(props.getProperty('APERTURA_SEG', '15')) * 1000L
+vars.put('quizBody', '{"curso_id":1,"titulo":"Pico de apertura JMeter ' + fmt.format(new Date(ahora)) + '"' +
+  ',"mazo_ids":[1],"fecha_apertura":"' + fmt.format(new Date(ahora + apertura)) + '"' +
+  ',"fecha_cierre":"' + fmt.format(new Date(ahora + apertura + 7200000L)) + '","tiempo_limite_min":30}')
+</stringProp>
+</JSR223PreProcessor>
+<hashTree/>
+<HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Cabeceras docente" enabled="true">
+<collectionProp name="HeaderManager.headers">
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Authorization</stringProp>
+<stringProp name="Header.value">Bearer ${token}</stringProp>
+</elementProp>
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Content-Type</stringProp>
+<stringProp name="Header.value">application/json</stringProp>
+</elementProp>
+</collectionProp>
+</HeaderManager>
+<hashTree/>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /quizzes/generate (docente)" enabled="true">
+<boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+<collectionProp name="Arguments.arguments">
+<elementProp name="" elementType="HTTPArgument">
+<boolProp name="HTTPArgument.always_encode">false</boolProp>
+<stringProp name="Argument.value">${quizBody}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/generate</stringProp>
+<stringProp name="HTTPSampler.method">POST</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 201" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p1">201</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+<JSONPostProcessor guiclass="JSONPostProcessorGui" testclass="JSONPostProcessor" testname="quiz_id" enabled="true">
+<stringProp name="JSONPostProcessor.referenceNames">quiz_id</stringProp>
+<stringProp name="JSONPostProcessor.jsonPathExprs">$.quiz.id_quiz</stringProp>
+<stringProp name="JSONPostProcessor.match_numbers">1</stringProp>
+<stringProp name="JSONPostProcessor.defaultValues">NOT_FOUND</stringProp>
+</JSONPostProcessor>
+<hashTree/>
+<JSR223PostProcessor guiclass="TestBeanGUI" testclass="JSR223PostProcessor" testname="Guardar QUIZ_ID" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">// Deja el id del quiz en una propiedad global para que lo lean los hilos del pico.
+props.put('QUIZ_ID', vars.get('quiz_id'))
+</stringProp>
+</JSR223PostProcessor>
+<hashTree/>
+</hashTree>
+</hashTree>
+<ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Carga 40 estudiantes" enabled="true">
+<stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+<elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController">
+<boolProp name="LoopController.continue_forever">false</boolProp>
+<intProp name="LoopController.loops">-1</intProp>
+</elementProp>
+<stringProp name="ThreadGroup.num_threads">${__P(usuarios,40)}</stringProp>
+<stringProp name="ThreadGroup.ramp_time">${__P(rampa,60)}</stringProp>
+<boolProp name="ThreadGroup.scheduler">true</boolProp>
+<stringProp name="ThreadGroup.duration">${__P(duracion,300)}</stringProp>
+<stringProp name="ThreadGroup.delay">0</stringProp>
+</ThreadGroup>
+<hashTree>
+<JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Firmar JWT estudiante (1001..1060)" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import java.util.Base64
+// Firma el JWT igual que AutenticacionService.emitirSesion (HS256). Secreto: -JJWT_SECRET=...
+if (vars.get('token') == null) {
+  def b64 = { byte[] b -&gt; Base64.getUrlEncoder().withoutPadding().encodeToString(b) }
+  def secret = props.get('JWT_SECRET')
+  if (!secret) { throw new IllegalStateException('Falta -JJWT_SECRET=&lt;el mismo del backend local&gt;') }
+  long now = (System.currentTimeMillis() / 1000) as long
+  int n = ctx.getThreadNum() + 1
+  int uid = 1000 + n
+  def head = b64('{"alg":"HS256","typ":"JWT"}'.getBytes('UTF-8'))
+  def claims = '{"id_usuario":' + uid + ',"email":"carga@carga.local","rol":"estudiante","iat":' + now + ',"exp":' + (now + 14400) + '}'
+  def body = b64(claims.getBytes('UTF-8'))
+  def mac = Mac.getInstance('HmacSHA256')
+  mac.init(new SecretKeySpec(secret.getBytes('UTF-8'), 'HmacSHA256'))
+  def sig = b64(mac.doFinal((head + '.' + body).getBytes('UTF-8')))
+  vars.put('token', head + '.' + body + '.' + sig)
+  vars.put('uid', String.valueOf(uid))
+}
+</stringProp>
+</JSR223PreProcessor>
+<hashTree/>
+<HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Cabeceras con sesión" enabled="true">
+<collectionProp name="HeaderManager.headers">
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Authorization</stringProp>
+<stringProp name="Header.value">Bearer ${token}</stringProp>
+</elementProp>
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Content-Type</stringProp>
+<stringProp name="Header.value">application/json</stringProp>
+</elementProp>
+</collectionProp>
+</HeaderManager>
+<hashTree/>
+<UniformRandomTimer guiclass="UniformRandomTimerGui" testclass="UniformRandomTimer" testname="Tiempo de pensar 1-4 s" enabled="true">
+<stringProp name="ConstantTimer.delay">1000</stringProp>
+<stringProp name="RandomTimer.range">3000</stringProp>
+</UniformRandomTimer>
+<hashTree/>
+<RandomController guiclass="RandomControlGui" testclass="RandomController" testname="Acción del estudiante" enabled="true">
+<intProp name="InterleaveControl.style">1</intProp>
+</RandomController>
+<hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /quizzes/mine" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/mine</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p2">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /decks" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/decks</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p3">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /dictionary" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/dictionary</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p4">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /decks/1" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/decks/1</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p5">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /study/review-session" enabled="true">
+<boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+<collectionProp name="Arguments.arguments">
+<elementProp name="" elementType="HTTPArgument">
+<boolProp name="HTTPArgument.always_encode">false</boolProp>
+<stringProp name="Argument.value">{"inscripcion_id": ${uid}}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/study/review-session</stringProp>
+<stringProp name="HTTPSampler.method">POST</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p6">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+</hashTree>
+</hashTree>
+<ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Pico de apertura de quiz" enabled="true">
+<stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+<elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController">
+<boolProp name="LoopController.continue_forever">false</boolProp>
+<stringProp name="LoopController.loops">1</stringProp>
+</elementProp>
+<stringProp name="ThreadGroup.num_threads">${__P(usuarios,40)}</stringProp>
+<stringProp name="ThreadGroup.ramp_time">1</stringProp>
+<boolProp name="ThreadGroup.scheduler">false</boolProp>
+</ThreadGroup>
+<hashTree>
+<JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Firmar JWT estudiante (1001..1060)" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+import java.util.Base64
+// Firma el JWT igual que AutenticacionService.emitirSesion (HS256). Secreto: -JJWT_SECRET=...
+if (vars.get('token') == null) {
+  def b64 = { byte[] b -&gt; Base64.getUrlEncoder().withoutPadding().encodeToString(b) }
+  def secret = props.get('JWT_SECRET')
+  if (!secret) { throw new IllegalStateException('Falta -JJWT_SECRET=&lt;el mismo del backend local&gt;') }
+  long now = (System.currentTimeMillis() / 1000) as long
+  int n = ctx.getThreadNum() + 1
+  int uid = 1000 + n
+  def head = b64('{"alg":"HS256","typ":"JWT"}'.getBytes('UTF-8'))
+  def claims = '{"id_usuario":' + uid + ',"email":"carga@carga.local","rol":"estudiante","iat":' + now + ',"exp":' + (now + 14400) + '}'
+  def body = b64(claims.getBytes('UTF-8'))
+  def mac = Mac.getInstance('HmacSHA256')
+  mac.init(new SecretKeySpec(secret.getBytes('UTF-8'), 'HmacSHA256'))
+  def sig = b64(mac.doFinal((head + '.' + body).getBytes('UTF-8')))
+  vars.put('token', head + '.' + body + '.' + sig)
+  vars.put('uid', String.valueOf(uid))
+}
+</stringProp>
+</JSR223PreProcessor>
+<hashTree/>
+<HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Cabeceras con sesión" enabled="true">
+<collectionProp name="HeaderManager.headers">
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Authorization</stringProp>
+<stringProp name="Header.value">Bearer ${token}</stringProp>
+</elementProp>
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Content-Type</stringProp>
+<stringProp name="Header.value">application/json</stringProp>
+</elementProp>
+</collectionProp>
+</HeaderManager>
+<hashTree/>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /quizzes/:id/preguntas" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/${__P(QUIZ_ID)}/preguntas</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<SyncTimer guiclass="TestBeanGUI" testclass="SyncTimer" testname="Todos a la vez (espera a los 40)" enabled="true">
+<intProp name="groupSize">${__P(usuarios,40)}</intProp>
+<longProp name="timeoutInMs">60000</longProp>
+</SyncTimer>
+<hashTree/>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p7">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+<JSONPostProcessor guiclass="JSONPostProcessorGui" testclass="JSONPostProcessor" testname="ids de pregunta" enabled="true">
+<stringProp name="JSONPostProcessor.referenceNames">pid</stringProp>
+<stringProp name="JSONPostProcessor.jsonPathExprs">$.preguntas[*].id_pregunta</stringProp>
+<stringProp name="JSONPostProcessor.match_numbers">-1</stringProp>
+<stringProp name="JSONPostProcessor.defaultValues">NOT_FOUND</stringProp>
+</JSONPostProcessor>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /quizzes/:id/submit" enabled="true">
+<boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+<collectionProp name="Arguments.arguments">
+<elementProp name="" elementType="HTTPArgument">
+<boolProp name="HTTPArgument.always_encode">false</boolProp>
+<stringProp name="Argument.value">${submitBody}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/${__P(QUIZ_ID)}/submit</stringProp>
+<stringProp name="HTTPSampler.method">POST</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Armar respuestas" enabled="true">
+<stringProp name="scriptLanguage">groovy</stringProp>
+<stringProp name="parameters"></stringProp>
+<stringProp name="filename"></stringProp>
+<stringProp name="cacheKey">true</stringProp>
+<stringProp name="script">// Arma {"respuestas":[{pregunta_id, respuesta_estudiante}...]} con los ids que devolvió /preguntas.
+int total = (vars.get('pid_matchNr') ?: '0') as int
+def items = []
+for (int i = 1; i &lt;= total; i++) {
+  items &lt;&lt; '{"pregunta_id":' + vars.get('pid_' + i) + ',"respuesta_estudiante":"a"}'
+}
+vars.put('submitBody', '{"respuestas":[' + items.join(',') + '],"tiempo_empleado_seg":60}')
+</stringProp>
+</JSR223PreProcessor>
+<hashTree/>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 201" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p8">201</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /quizzes/:id/submit (reintento, espera 409)" enabled="true">
+<boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+<collectionProp name="Arguments.arguments">
+<elementProp name="" elementType="HTTPArgument">
+<boolProp name="HTTPArgument.always_encode">false</boolProp>
+<stringProp name="Argument.value">${submitBody}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/${__P(QUIZ_ID)}/submit</stringProp>
+<stringProp name="HTTPSampler.method">POST</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="409 es lo correcto (CA-3.2.3)" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p9">409</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">true</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /quizzes/:id/result" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/quizzes/${__P(QUIZ_ID)}/result</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Espera 200" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p10">200</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">false</boolProp>
+<intProp name="Assertion.test_type">8</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+</hashTree>
+<ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="DoS A: inundación GET /decks (DESHABILITADO)" enabled="false">
+<stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+<elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController">
+<boolProp name="LoopController.continue_forever">false</boolProp>
+<intProp name="LoopController.loops">-1</intProp>
+</elementProp>
+<stringProp name="ThreadGroup.num_threads">${__P(hilos_dos,200)}</stringProp>
+<stringProp name="ThreadGroup.ramp_time">10</stringProp>
+<boolProp name="ThreadGroup.scheduler">true</boolProp>
+<stringProp name="ThreadGroup.duration">${__P(duracion_dos,60)}</stringProp>
+<stringProp name="ThreadGroup.delay">0</stringProp>
+</ThreadGroup>
+<hashTree>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /decks (sin sesión)" enabled="true">
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments">
+<collectionProp name="Arguments.arguments"/>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/decks</stringProp>
+<stringProp name="HTTPSampler.method">GET</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree/>
+</hashTree>
+<ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="DoS B: fuerza bruta POST /auth/google (DESHABILITADO)" enabled="false">
+<stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+<elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController">
+<boolProp name="LoopController.continue_forever">false</boolProp>
+<stringProp name="LoopController.loops">60</stringProp>
+</elementProp>
+<stringProp name="ThreadGroup.num_threads">1</stringProp>
+<stringProp name="ThreadGroup.ramp_time">1</stringProp>
+<boolProp name="ThreadGroup.scheduler">false</boolProp>
+</ThreadGroup>
+<hashTree>
+<HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Cabeceras JSON" enabled="true">
+<collectionProp name="HeaderManager.headers">
+<elementProp name="" elementType="Header">
+<stringProp name="Header.name">Content-Type</stringProp>
+<stringProp name="Header.value">application/json</stringProp>
+</elementProp>
+</collectionProp>
+</HeaderManager>
+<hashTree/>
+<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /auth/google (token inválido)" enabled="true">
+<boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+<elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+<collectionProp name="Arguments.arguments">
+<elementProp name="" elementType="HTTPArgument">
+<boolProp name="HTTPArgument.always_encode">false</boolProp>
+<stringProp name="Argument.value">{"idToken":"token-invalido"}</stringProp>
+<stringProp name="Argument.metadata">=</stringProp>
+</elementProp>
+</collectionProp>
+</elementProp>
+<stringProp name="HTTPSampler.path">/api/v1/auth/google</stringProp>
+<stringProp name="HTTPSampler.method">POST</stringProp>
+<boolProp name="HTTPSampler.follow_redirects">false</boolProp>
+<boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+</HTTPSamplerProxy>
+<hashTree>
+<ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="400/401 o bloqueo 429 son lo esperado" enabled="true">
+<collectionProp name="Asserion.test_strings">
+<stringProp name="p11">400</stringProp>
+<stringProp name="p12">401</stringProp>
+<stringProp name="p13">429</stringProp>
+</collectionProp>
+<stringProp name="Assertion.custom_message"></stringProp>
+<stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+<boolProp name="Assertion.assume_success">true</boolProp>
+<intProp name="Assertion.test_type">40</intProp>
+</ResponseAssertion>
+<hashTree/>
+</hashTree>
+</hashTree>
+</hashTree>
+</hashTree>
+</jmeterTestPlan>
