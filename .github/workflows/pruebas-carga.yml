@@ -1,0 +1,372 @@
+name: Pruebas de carga (k6 y JMeter)
+
+# Pruebas de carga, estrés y DoS contra el backend LOCAL de cada job: PostgreSQL desechable + backend
+# en el mismo runner, k6 apuntando a localhost. Nada sale del runner: no se toca Render ni Supabase.
+# El paso "Verificar que es un entorno de pruebas" corta el job si el objetivo o la base no son locales.
+#
+# Cuándo corre:
+#  - pull_request que toque backend/pruebas-carga/** o este archivo: SOLO el smoke (rápido, ~2 min),
+#    para que los scripts no se rompan sin que nadie lo note.
+#  - workflow_dispatch (botón "Run workflow"): todos o el escenario que se elija.
+#  - schedule: todos los martes 10:00 (hora Colombia), para tener una serie en el tiempo.
+#  No corre en cada push/PR a propósito: la suite completa dura ~25 min.
+#
+# Resultados: cada escenario sube su artefacto (carga-<escenario>) con el JSON de k6 y la salida de
+# consola. El job "informe" junta todo y escribe la tabla (escenario, VUs, p95, % de errores) en la
+# pestaña "Summary" de la ejecución y en el artefacto informe-pruebas-carga (INFORME_CI.md).
+#
+# LIMITACIÓN (declararla en el informe): un runner de GitHub (4 vCPU) comparte CPU entre k6, el backend
+# y PostgreSQL, y su rendimiento varía de una ejecución a otra. Mide el código del backend, NO la
+# capacidad de Render y Supabase: sirve para comparar antes/después de un cambio, no como garantía.
+
+on:
+  workflow_dispatch:
+    inputs:
+      escenarios:
+        description: Qué escenarios correr
+        type: choice
+        default: todos
+        options:
+          - todos
+          - smoke
+          - carga-40
+          - carga-40-limites-reales
+          - pico-quiz
+          - estres
+          - dos-local
+          - jmeter
+  schedule:
+    - cron: '0 15 * * 2' # martes 10:00 hora Colombia
+  pull_request:
+    branches: [develop]
+    paths:
+      - 'backend/pruebas-carga/**'
+      - '.github/workflows/pruebas-carga.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-carga-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Decide qué escenarios corren según el evento y arma la matriz del job k6.
+  matriz:
+    name: Elegir escenarios
+    runs-on: ubuntu-latest
+    outputs:
+      escenarios: ${{ steps.elegir.outputs.escenarios }}
+      hay_k6: ${{ steps.elegir.outputs.hay_k6 }}
+      hay_jmeter: ${{ steps.elegir.outputs.hay_jmeter }}
+    steps:
+      - id: elegir
+        env:
+          EVENTO: ${{ github.event_name }}
+          ELEGIDO: ${{ inputs.escenarios }}
+        run: |
+          # "global" es RATE_LIMIT_GLOBAL_MAX: alto para medir capacidad; vacío = el valor real de
+          # producción (1000 por IP cada 15 min), solo en la variante "limites-reales".
+          TODOS='[
+            {"escenario":"smoke","script":"smoke.js","informativo":false,"global":"1000000"},
+            {"escenario":"carga-40","script":"carga-40.js","informativo":false,"global":"1000000"},
+            {"escenario":"carga-40-limites-reales","script":"carga-40.js","informativo":true,"global":""},
+            {"escenario":"pico-quiz","script":"pico-quiz.js","informativo":false,"global":"1000000"},
+            {"escenario":"estres","script":"estres.js","informativo":true,"global":"1000000"},
+            {"escenario":"dos-local","script":"dos-local.js","informativo":true,"global":"1000000"}
+          ]'
+          if [ "$EVENTO" = "pull_request" ]; then SEL=smoke
+          elif [ "$EVENTO" = "workflow_dispatch" ]; then SEL="$ELEGIDO"
+          else SEL=todos
+          fi
+
+          if [ "$SEL" = "todos" ]; then M=$(echo "$TODOS" | jq -c .)
+          elif [ "$SEL" = "jmeter" ]; then M='[]'
+          else M=$(echo "$TODOS" | jq -c --arg s "$SEL" '[.[] | select(.escenario == $s)]')
+          fi
+
+          echo "escenarios={\"include\":$M}" >> "$GITHUB_OUTPUT"
+          if [ "$SEL" = "jmeter" ]; then echo "hay_k6=false" >> "$GITHUB_OUTPUT"; else echo "hay_k6=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$SEL" = "todos" ] || [ "$SEL" = "jmeter" ]; then echo "hay_jmeter=true" >> "$GITHUB_OUTPUT"; else echo "hay_jmeter=false" >> "$GITHUB_OUTPUT"; fi
+          echo "Escenarios elegidos: $SEL"
+
+  k6:
+    name: k6 - ${{ matrix.escenario }}
+    needs: matriz
+    if: needs.matriz.outputs.hay_k6 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # un escenario en rojo no cancela a los demás
+      matrix: ${{ fromJSON(needs.matriz.outputs.escenarios) }}
+
+    services:
+      postgres:
+        image: postgres:16-alpine # misma imagen que el docker-compose.yml de infra
+        env:
+          POSTGRES_USER: walking
+          POSTGRES_PASSWORD: walking
+          POSTGRES_DB: walking_dictionary
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U walking -d walking_dictionary"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: walking
+      DB_PASSWORD: walking
+      DB_NAME: walking_dictionary
+      PGPASSWORD: walking
+      PORT: 5000
+      BASE_URL: http://localhost:5000
+      DISABLE_AUTH: 'false'
+      GOOGLE_CLIENT_ID: ci-sin-google.apps.googleusercontent.com
+      CORS_ORIGINS: http://localhost:3000
+      # Límites de solicitudes por IP. En CI todos los VUs salen de UNA sola IP (localhost), así que con
+      # los valores de producción se bloquearían a los pocos segundos y taparían los tiempos reales.
+      # AUTH se deja en 20 a propósito: el ataque B de dos-local comprueba que bloquea.
+      RATE_LIMIT_AUTH_MAX: '20'
+      RATE_LIMIT_REPORTES_MAX: '100000'
+      RATE_LIMIT_ADMIN_MAX: '100000'
+      # Vacío (variante carga-40-limites-reales) = el límite real de producción (1000 cada 15 min por IP).
+      RATE_LIMIT_GLOBAL_MAX: ${{ matrix.global }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # misma versión que los Dockerfiles (node:20-alpine)
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependencias
+        working-directory: backend
+        run: npm ci
+
+      # Barrera de seguridad: estas pruebas inundan el servicio. Se corta si el objetivo o la base no
+      # son locales, para que nadie las apunte a staging o producción por error.
+      - name: Verificar que es un entorno de pruebas
+        run: |
+          case "$BASE_URL" in
+            http://localhost:*|http://127.0.0.1:*) ;;
+            *) echo "BASE_URL ($BASE_URL) no es local: estas pruebas solo corren contra el backend de CI."; exit 1 ;;
+          esac
+          case "$DB_HOST" in
+            localhost|127.0.0.1) ;;
+            *) echo "DB_HOST ($DB_HOST) no es local: estas pruebas solo corren contra la base desechable de CI."; exit 1 ;;
+          esac
+          echo "Entorno de pruebas confirmado: $BASE_URL, base $DB_HOST."
+
+      - name: Crear la base de datos de prueba
+        run: |
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f init.sql
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f seed.sql
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f backend/pruebas-carga/sql/seed-carga.sql
+
+      # Secreto de un solo uso: lo comparten el backend y k6, y desaparece con el job.
+      - name: Generar JWT_SECRET
+        run: |
+          S=$(openssl rand -hex 32)
+          echo "::add-mask::$S"
+          echo "JWT_SECRET=$S" >> "$GITHUB_ENV"
+
+      - name: Arrancar el backend
+        working-directory: backend
+        run: |
+          nohup npm start > backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:5000/health && exit 0
+            sleep 1
+          done
+          cat backend.log
+          exit 1
+
+      - name: Instalar k6
+        run: |
+          curl -sSL https://github.com/grafana/k6/releases/download/v1.4.0/k6-v1.4.0-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/k6-v1.4.0-linux-amd64" >> "$GITHUB_PATH"
+
+      # Si un umbral se rompe, k6 sale con código 99 y el paso queda en rojo. En estres y dos-local
+      # (informativo) el paso no hace fallar el job: ahí lo que importa es leer los números.
+      - name: Ejecutar k6 (${{ matrix.escenario }})
+        shell: bash
+        continue-on-error: ${{ matrix.informativo }}
+        working-directory: backend/pruebas-carga
+        env:
+          ESCENARIO: ${{ matrix.escenario }}
+          SCRIPT: ${{ matrix.script }}
+        run: |
+          mkdir -p resultados
+          k6 version
+          k6 run --quiet --no-color \
+            -e JWT_SECRET="$JWT_SECRET" \
+            --summary-export="resultados/${ESCENARIO}.json" \
+            "k6/${SCRIPT}" 2>&1 | tee "resultados/${ESCENARIO}.txt"
+
+      - name: Log del backend
+        if: failure()
+        run: cat backend/backend.log
+
+      - name: Resumen del escenario
+        if: always()
+        working-directory: backend/pruebas-carga
+        run: node scripts/resumen.mjs resultados >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carga-${{ matrix.escenario }}
+          path: backend/pruebas-carga/resultados/
+          retention-days: 30
+
+  # JMeter: plan equivalente al de k6 (carga 40 + pico de apertura). El .jmx NUNCA se ha ejecutado:
+  # mientras tanto el job no hace fallar el workflow (continue-on-error). Quitar esa línea cuando una
+  # corrida salga bien.
+  jmeter:
+    name: JMeter
+    needs: matriz
+    if: needs.matriz.outputs.hay_jmeter == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: walking
+          POSTGRES_PASSWORD: walking
+          POSTGRES_DB: walking_dictionary
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U walking -d walking_dictionary"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: walking
+      DB_PASSWORD: walking
+      DB_NAME: walking_dictionary
+      PGPASSWORD: walking
+      PORT: 5000
+      DISABLE_AUTH: 'false'
+      GOOGLE_CLIENT_ID: ci-sin-google.apps.googleusercontent.com
+      CORS_ORIGINS: http://localhost:3000
+      RATE_LIMIT_AUTH_MAX: '20'
+      RATE_LIMIT_REPORTES_MAX: '100000'
+      RATE_LIMIT_ADMIN_MAX: '100000'
+      RATE_LIMIT_GLOBAL_MAX: '1000000'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Instalar dependencias
+        working-directory: backend
+        run: npm ci
+
+      - name: Crear la base de datos de prueba
+        run: |
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f init.sql
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f seed.sql
+          psql -h localhost -U walking -d walking_dictionary -v ON_ERROR_STOP=1 -q -f backend/pruebas-carga/sql/seed-carga.sql
+
+      - name: Generar JWT_SECRET
+        run: |
+          S=$(openssl rand -hex 32)
+          echo "::add-mask::$S"
+          echo "JWT_SECRET=$S" >> "$GITHUB_ENV"
+
+      - name: Arrancar el backend
+        working-directory: backend
+        run: |
+          nohup npm start > backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:5000/health && exit 0
+            sleep 1
+          done
+          cat backend.log
+          exit 1
+
+      - name: Instalar JMeter
+        run: |
+          curl -sSL https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-jmeter-5.6.3/bin" >> "$GITHUB_PATH"
+
+      # El plan tiene su propia guardia (si host no es local, se detiene) y los grupos de DoS vienen
+      # deshabilitados: el DoS ya lo cubre k6.
+      - name: Ejecutar JMeter
+        shell: bash
+        working-directory: backend/pruebas-carga
+        run: |
+          mkdir -p resultados
+          jmeter -n -t jmeter/walking-dictionary.jmx \
+            -JJWT_SECRET="$JWT_SECRET" -Jhost=localhost -Jport=5000 \
+            -Jusuarios=40 -Jrampa=60 -Jduracion=300 -JAPERTURA_SEG=15 \
+            -l resultados/jmeter.jtl -e -o resultados/jmeter-html
+
+      - name: Log del backend
+        if: failure()
+        run: cat backend/backend.log
+
+      - name: Publicar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carga-jmeter
+          path: backend/pruebas-carga/resultados/
+          retention-days: 30
+
+  # Junta los resultados de todos los escenarios en una sola tabla (el insumo del informe consolidado).
+  informe:
+    name: Tabla del informe
+    needs: [matriz, k6, jmeter]
+    if: always() && needs.matriz.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Descargar resultados
+        uses: actions/download-artifact@v4
+        with:
+          pattern: carga-*
+          merge-multiple: true
+          path: backend/pruebas-carga/resultados
+
+      - name: Armar la tabla
+        working-directory: backend/pruebas-carga
+        run: |
+          node scripts/resumen.mjs resultados > INFORME_CI.md
+          cat INFORME_CI.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar tabla
+        uses: actions/upload-artifact@v4
+        with:
+          name: informe-pruebas-carga
+          path: backend/pruebas-carga/INFORME_CI.md
+          retention-days: 90
