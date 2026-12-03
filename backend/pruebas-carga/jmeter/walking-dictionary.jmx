@@ -405,7 +405,7 @@ if (vars.get('token') == null) {
 </HTTPSamplerProxy>
 <hashTree>
 <SyncTimer guiclass="TestBeanGUI" testclass="SyncTimer" testname="Todos a la vez (espera a los 40)" enabled="true">
-<intProp name="groupSize">${__P(usuarios,40)}</intProp>
+<stringProp name="groupSize">${__P(usuarios,40)}</stringProp>
 <longProp name="timeoutInMs">60000</longProp>
 </SyncTimer>
 <hashTree/>
