@@ -79,6 +79,13 @@ export const TarjetaRepository = {
   },
     
   
+  /**
+   * @brief Reemplaza todos los campos de una tarjeta.
+   * @param {number} id_tarjeta - Id de la tarjeta.
+   * @param {Object} datos - mazo_id, palabra, traduccion, definicion, ejemplo, estado,
+   * fecha_creacion y fecha_revision.
+   * @return {Promise<Tarjeta|null>} La tarjeta actualizada, o null si no existe.
+   */
   async actualizar(id_tarjeta, datos) {
     const { mazo_id, palabra, traduccion, definicion, ejemplo, estado, fecha_creacion, fecha_revision } = datos;
     const { rows } = await pool.query(
@@ -93,9 +100,12 @@ export const TarjetaRepository = {
   },
 
   /**
-   * @brief Elimina una tarjeta por su id_tarjeta.
-   * @param {number} id_tarjeta - Id de la tarjeta a eliminar.
-   * @return {Promise<boolean>} true si se eliminó una fila, false si el id no existía.
+   * @brief HU-004 (CA-4.2): cambia solo el estado de una tarjeta y su fecha de revisión (lo usa
+   * CuraduriaService al aprobar).
+   * @param {number} id_tarjeta - Id de la tarjeta.
+   * @param {string} estado - Estado nuevo (ej. 'revisado_docente').
+   * @param {Date|string} fecha_revision - Fecha de la revisión.
+   * @return {Promise<Tarjeta|null>} La tarjeta actualizada, o null si no existe.
    */
   async actualizarEstado(id_tarjeta, estado, fecha_revision) {
   const { rows } = await pool.query(
@@ -110,6 +120,11 @@ export const TarjetaRepository = {
     return rows[0] ? new Tarjeta(rows[0]) : null;
   },
 
+  /**
+   * @brief Elimina una tarjeta por su id_tarjeta.
+   * @param {number} id_tarjeta - Id de la tarjeta a eliminar.
+   * @return {Promise<boolean>} true si se eliminó una fila, false si el id no existía.
+   */
   async eliminar(id_tarjeta) {
     const { rowCount } = await pool.query('DELETE FROM tarjeta WHERE id_tarjeta = $1', [id_tarjeta]);
     return rowCount > 0;

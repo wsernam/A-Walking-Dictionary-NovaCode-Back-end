@@ -179,6 +179,7 @@ export const ExportarPDFService = {
       x: MARGEN, y: m.y - altoDatos, width: ANCHO_UTIL, height: altoDatos,
       borderColor: COLORES.linea, borderWidth: 0.8,
     });
+    // Dibuja una etiqueta ("Nombre:", "Código:"...) con una línea para escribir a mano.
     const campo = (etiqueta, x, y, ancho) => {
       p.drawText(etiqueta, { x, y, size: 9, font: fuentes.negrita, color: COLORES.gris });
       const inicio = x + fuentes.negrita.widthOfTextAtSize(etiqueta, 9) + 6;
@@ -211,6 +212,7 @@ export const ExportarPDFService = {
     });
 
     const columnas = { numero: MARGEN + 12, letra: MARGEN + 64, texto: MARGEN + 132 };
+    // Cabecera azul de la tabla de respuestas; se repite en cada página nueva.
     const encabezadoTabla = () => {
       m.pagina.drawRectangle({ x: MARGEN, y: m.y - 22, width: ANCHO_UTIL, height: 22, color: COLORES.azul });
       [['#', columnas.numero], ['Opción', columnas.letra], ['Respuesta correcta', columnas.texto]].forEach(([t, x]) => {

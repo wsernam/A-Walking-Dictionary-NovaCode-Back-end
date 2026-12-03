@@ -1,11 +1,14 @@
-// Repositorio del reporte de estudiantes del curso (HU-020): consultas de solo lectura sobre
-// "curso", "inscripcion", "usuario", "aporte", "tarjeta", "quiz" y "resultado_quiz" del DER oficial.
-//
-// Todas las consultas reciben el id del curso (curso.id_curso) que ya validó ReporteCursoService:
-// que existe y que pertenece a la docente del JWT. Aquí no se aplica ningún filtro por docente.
-//
-// Las fechas de quiz son TIMESTAMP sin zona y se guardan en UTC (ver config/db.js), por eso
-// "ahora" se calcula explícitamente en UTC y no depende de la zona de la sesión de PostgreSQL.
+/**
+ * @file ReporteCursoRepository.js
+ * @brief Repositorio del reporte de estudiantes del curso (HU-020): consultas de solo lectura sobre
+ * "curso", "inscripcion", "usuario", "aporte", "tarjeta", "quiz" y "resultado_quiz" del DER oficial.
+ *
+ * Todas las consultas reciben el id del curso (curso.id_curso) que ya validó ReporteCursoService:
+ * que existe y que pertenece a la docente del JWT. Aquí no se aplica ningún filtro por docente.
+ *
+ * Las fechas de quiz son TIMESTAMP sin zona y se guardan en UTC (ver config/db.js), por eso
+ * "ahora" se calcula explícitamente en UTC y no depende de la zona de la sesión de PostgreSQL.
+ */
 
 import { pool } from '../config/db.js';
 

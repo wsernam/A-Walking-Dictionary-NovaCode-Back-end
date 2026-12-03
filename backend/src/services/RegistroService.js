@@ -1,6 +1,13 @@
+/**
+ * @file RegistroService.js
+ * @brief HU-012 (HU-5.1): registro autónomo con Google y correo institucional, sin contraseña.
+ * Devuelve la misma sesión que el login para que el usuario entre directo.
+ */
+
 import { validarTokenGoogle, emitirSesion } from './AutenticacionService.js';
 import { UsuarioRepository } from '../repositories/UsuarioRepository.js';
 
+/** @brief CA-12.1: dominio de correo permitido para registrarse. */
 const DOMINIO_INSTITUCIONAL = '@unicauca.edu.co';
 
 export const RegistroService = {
@@ -62,6 +69,10 @@ export const RegistroService = {
   },
 };
 
+/**
+ * @brief CA-12.2: error 409 REGISTER_EMAIL_TAKEN para un correo que ya tiene cuenta.
+ * @return {Error} El error, listo para lanzar.
+ */
 function correoYaRegistrado() {
   const error = new Error('El correo ya está registrado en la plataforma');
   error.status = 409;

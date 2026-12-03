@@ -7,6 +7,12 @@
 import { pool } from '../config/db.js';
 
 export const RevisionResultadosQuizRepository = {
+  /**
+   * @brief Quiz con el nombre de su curso y su docente (para la regla de acceso del servicio).
+   * @param {number} quizId - Id del quiz.
+   * @return {Promise<Object|null>} id_quiz, titulo, curso_id, nombre_curso y docente_id, o null
+   * si el quiz no existe.
+   */
   async obtenerQuiz(quizId) {
     const { rows } = await pool.query(
       `SELECT q.id_quiz, q.titulo, q.curso_id,
@@ -20,6 +26,14 @@ export const RevisionResultadosQuizRepository = {
     return rows[0] ?? null;
   },
 
+  /**
+   * @brief Un renglón por cada estudiante inscrito en el curso, con su resultado del quiz si lo
+   * presentó (las columnas del resultado llegan en null si no lo presentó). Orden por nombre.
+   * @param {number} quizId - Id del quiz.
+   * @param {number} cursoId - Curso del quiz.
+   * @return {Promise<Object[]>} estudiante_id, estudiante, id_resultado, puntajes, calificacion,
+   * tiempo_empleado_seg y fecha_envio.
+   */
   async listarResultados(quizId, cursoId) {
     const { rows } = await pool.query(
       `SELECT
@@ -44,6 +58,13 @@ export const RevisionResultadosQuizRepository = {
     return rows;
   },
 
+  /**
+   * @brief Por cada pregunta del quiz, cuántas respuestas recibió y cuántas fueron incorrectas,
+   * en el orden de las preguntas.
+   * @param {number} quizId - Id del quiz.
+   * @return {Promise<Object[]>} id_pregunta, enunciado, total_respuestas y
+   * respuestas_incorrectas.
+   */
   async obtenerDificultadPreguntas(quizId) {
     const { rows } = await pool.query(
       `SELECT

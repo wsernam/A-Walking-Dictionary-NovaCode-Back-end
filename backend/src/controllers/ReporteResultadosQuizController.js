@@ -1,11 +1,21 @@
+/**
+ * @file ReporteResultadosQuizController.js
+ * @brief HU-021: controlador REST del reporte de resultados de un quiz en PDF.
+ * Solo arma la respuesta HTTP; los datos y el PDF salen de ReporteResultadosQuizPDFService.
+ */
+
 import { ReporteResultadosQuizPDFService } from '../services/ReporteResultadosQuizPDFService.js';
 import { leerIdRuta } from '../utils/validacion.js';
 
 export const ReporteResultadosQuizController = {
   /**
-   * HU-021: GET /api/v1/reports/quizzes/:id/results/export-pdf
+   * @brief HU-021: GET /api/v1/reports/quizzes/:id/results/export-pdf
    * El rol y el id del usuario salen del JWT (req.usuario), nunca del body ni de la query.
    * El control de acceso (CA-21.3) vive en la ruta (requireRole) y en ReporteResultadosQuizService.
+   *
+   * @param {import('express').Request} req - req.usuario (sesión) y req.params.id (quiz).
+   * @param {import('express').Response} res - 200 con el PDF como descarga
+   * (quiz-results-{id}.pdf), o el status y código del error que lance el servicio.
    */
   async exportarPdf(req, res) {
     try {

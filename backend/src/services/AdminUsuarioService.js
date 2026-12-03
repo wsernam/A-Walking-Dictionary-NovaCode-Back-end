@@ -12,13 +12,25 @@ import { CursoRepository } from '../repositories/CursoRepository.js';
 import { errorApi } from '../utils/codigosError.js';
 import { tieneCaracteresDeControl } from '../utils/validacion.js';
 
+/** @brief Roles que el administrador puede asignar ("invitado" no existe en la base de datos). */
 export const ROLES_ASIGNABLES = ['estudiante', 'docente', 'administrador'];
+/** @brief Filas por página cuando no llega limit. */
 const LIMITE_POR_DEFECTO = 20;
+/** @brief Máximo de filas por página que se acepta en limit. */
 const LIMITE_MAXIMO = 100;
+/** @brief Largo máximo del texto de búsqueda. */
 const BUSQUEDA_MAXIMA = 100;
 
+/** @brief true si el parámetro de la query no llegó o llegó vacío. */
 const vacio = (valor) => valor === undefined || valor === '';
 
+/**
+ * @brief Lee un parámetro de paginación (page o limit) de la query.
+ * @param {string} [valor] - Valor recibido.
+ * @param {number} porDefecto - Valor si no llega.
+ * @return {number} Entero mayor o igual a 1.
+ * @throws {Error} 400 ADMIN_INVALID_QUERY si no es un entero positivo.
+ */
 function enteroPositivo(valor, porDefecto) {
   if (vacio(valor)) return porDefecto;
   const numero = Number(valor);
@@ -28,6 +40,12 @@ function enteroPositivo(valor, porDefecto) {
   return numero;
 }
 
+/**
+ * @brief Lee y valida el texto de búsqueda (nombre o correo).
+ * @param {string} [valor] - Valor recibido en search.
+ * @return {string|undefined} El texto sin espacios a los lados, o undefined si no hay búsqueda.
+ * @throws {Error} 400 ADMIN_INVALID_QUERY si es muy largo o trae caracteres de control.
+ */
 function leerBusqueda(valor) {
   if (vacio(valor)) return undefined;
   // Caracteres de control: PostgreSQL no acepta el byte nulo en un texto y respondía 500
@@ -38,6 +56,12 @@ function leerBusqueda(valor) {
   return valor.trim() || undefined;
 }
 
+/**
+ * @brief Lee el filtro activo de la query.
+ * @param {string} [valor] - "true", "false" o vacío.
+ * @return {boolean|undefined} El filtro, o undefined si no se filtra por estado.
+ * @throws {Error} 400 ADMIN_INVALID_STATUS con cualquier otro valor.
+ */
 function leerEstado(valor) {
   if (vacio(valor)) return undefined;
   if (valor !== 'true' && valor !== 'false') {
@@ -47,7 +71,7 @@ function leerEstado(valor) {
 }
 
 /**
- * Quita saltos de línea y tabulaciones para que ningún valor pueda falsificar líneas del log
+ * @brief Quita saltos de línea y tabulaciones para que ningún valor pueda falsificar líneas del log
  * (CWE-117, Log Injection).
  */
 const limpiarParaLog = (valor) => String(valor).replace(/[\r\n\t]/g, ' ');
@@ -65,8 +89,13 @@ function registrarAuditoria(accion, admin, objetivo, detalle) {
 export const AdminUsuarioService = {
   /**
    * @brief CA-23.1: lista paginada con búsqueda (nombre o correo) y filtros por rol y estado.
-   * @param {{ search?: string, rol?: string, activo?: string, page?: string, limit?: string }} query
-   * @returns {Promise<{ data: object[], page: number, limit: number, total: number, total_pages: number }>}
+   * @param {Object} [query] - req.query tal como llega (todo es texto).
+   * @param {string} [query.search] - Texto a buscar en nombre o correo.
+   * @param {string} [query.rol] - Rol a filtrar.
+   * @param {string} [query.activo] - "true" o "false".
+   * @param {string} [query.page] - Página (desde 1).
+   * @param {string} [query.limit] - Filas por página.
+   * @returns {Promise<Object>} { data, page, limit, total, total_pages }.
    */
   async listar(query = {}) {
     const page = enteroPositivo(query.page, 1);

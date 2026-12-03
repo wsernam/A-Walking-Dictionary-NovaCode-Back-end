@@ -66,6 +66,14 @@ export const UsuarioRepository = {
     }
   },
 
+  /**
+   * @brief Crea un usuario de Google con el rol indicado (por defecto 'estudiante'), sin
+   * contraseña: la identidad la verifica Google.
+   * @note Hoy no lo usa ningún archivo de src/: el registro usa crearDesdeGoogleConRolInicial.
+   * @param {Object} datos - nombre_completo, email y rol (opcional).
+   * @return {Promise<Usuario>} El usuario creado. Un email repetido hace fallar el INSERT con
+   * 23505 (email único en el DER).
+   */
   async crearDesdeGoogle(datos) {
     const {
       nombre_completo,
@@ -93,11 +101,22 @@ export const UsuarioRepository = {
     return new Usuario(rows[0]);
   },
 
+  /**
+   * @brief Busca un usuario por su id.
+   * @param {number} id_usuario - Id del usuario.
+   * @return {Promise<Usuario|null>} El usuario, o null si no existe.
+   */
   async obtenerPorId(id_usuario) {
     const { rows } = await pool.query('SELECT * FROM usuario WHERE id_usuario = $1', [id_usuario]);
     return rows[0] ? new Usuario(rows[0]) : null;
   },
 
+  /**
+   * @brief HU-015: busca un usuario por correo sin distinguir mayúsculas (lo usan el login y el
+   * registro con Google).
+   * @param {string} email - Correo a buscar.
+   * @return {Promise<Usuario|null>} El usuario, o null si no está registrado.
+   */
   async obtenerPorEmail(email) {
     const { rows } = await pool.query(
       'SELECT * FROM usuario WHERE LOWER(email) = LOWER($1)',
@@ -128,8 +147,13 @@ export const UsuarioRepository = {
     /**
    * @brief CA-23.1: lista paginada de usuarios con búsqueda por nombre o correo y filtros por
    * rol y estado. Nunca devuelve password_hash.
-   * @param {{ busqueda?: string, rol?: string, activo?: boolean, limite: number, desplazamiento: number }} filtros
-   * @returns {Promise<{ usuarios: object[], total: number }>}
+   * @param {Object} filtros - Filtros ya validados por AdminUsuarioService.
+   * @param {string} [filtros.busqueda] - Texto a buscar en nombre o correo.
+   * @param {string} [filtros.rol] - Rol exacto a filtrar.
+   * @param {boolean} [filtros.activo] - Estado de la cuenta a filtrar.
+   * @param {number} filtros.limite - Cantidad de filas por página.
+   * @param {number} filtros.desplazamiento - Filas a saltar (OFFSET).
+   * @returns {Promise<Object>} { usuarios, total }: la página de usuarios y el total sin paginar.
    */
   async listarParaAdmin({ busqueda, rol, activo, limite, desplazamiento }) {
     const filtros = [busqueda ? `%${escaparLike(busqueda)}%` : null, rol ?? null, activo ?? null];
@@ -150,7 +174,8 @@ export const UsuarioRepository = {
   /**
    * @brief HU-023: ejecuta `operacion(cliente)` dentro de una transacción con candado, para que
    * dos administradores no puedan degradarse a la vez y dejar la plataforma sin administrador.
-   * @param {(db: import('pg').PoolClient) => Promise<any>} operacion
+   * @param {Function} operacion - Función async que recibe el cliente de la transacción
+   * (PoolClient de pg) y hace las consultas.
    * @returns {Promise<any>} Lo que devuelva `operacion`.
    */
   async enTransaccionAdministracion(operacion) {

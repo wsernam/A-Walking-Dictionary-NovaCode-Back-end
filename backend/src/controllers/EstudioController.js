@@ -1,3 +1,15 @@
+/**
+ * @file EstudioController.js
+ * @brief HU-010 (HU-4.1): controlador REST del repaso con repetición espaciada (SM-2).
+ *
+ * Rutas (solo estudiante, ver estudioRoutes.js):
+ * - POST /api/v1/study/review-session         → iniciarSesion()
+ * - POST /api/v1/study/review-session/review  → registrarValoracion()
+ *
+ * Valida los ids del body, comprueba que la inscripción sea del estudiante del token
+ * (auditoría OWASP H-03) y delega el algoritmo SM-2 en EstudioService.
+ */
+
 import { EstudioService } from '../services/EstudioService.js';
 import { InscripcionRepository } from '../repositories/InscripcionRepository.js';
 import { authDeshabilitado } from '../middleware/autenticacionMiddleware.js';
@@ -7,6 +19,10 @@ import { esIdValido } from '../utils/validacion.js';
  * Auditoría OWASP H-03 (A01): comprueba que la inscripción pertenece al usuario del token.
  * Si la inscripción no existe responde igual que si fuera ajena (403), para no revelar qué ids
  * existen. Con DISABLE_AUTH=true (solo desarrollo local) no hay usuario real, así que se omite.
+ *
+ * @param {import('express').Request} req - Petición (req.usuario con la sesión).
+ * @param {number} inscripcionId - Inscripción enviada en el body, ya validada como entero.
+ * @return {Promise<boolean>} true si la inscripción es del estudiante del token.
  */
 async function esPropietario(req, inscripcionId) {
   if (authDeshabilitado()) return true;
@@ -18,6 +34,15 @@ async function esPropietario(req, inscripcionId) {
 }
 
 export const EstudioController = {
+  /**
+   * @brief CA-10.1: inicia una sesión de repaso. POST /api/v1/study/review-session
+   *
+   * @param {import('express').Request} req - req.body.inscripcion_id: inscripción del estudiante
+   * en el curso cuyas tarjetas va a repasar.
+   * @param {import('express').Response} res - 200 con la sesión que arma EstudioService
+   * (tarjetas a repasar), 400 si falta o no es válido inscripcion_id, 403 si la inscripción no es
+   * del estudiante del token, o el status del error que lance el servicio.
+   */
   async iniciarSesion(req, res) {
     try {
       const { inscripcion_id } = req.body;
@@ -58,6 +83,16 @@ export const EstudioController = {
     }
   },
 
+  /**
+   * @brief CA-10.2: guarda la valoración de una tarjeta y recalcula su próximo repaso con SM-2.
+   * POST /api/v1/study/review-session/review
+   *
+   * @param {import('express').Request} req - req.body: inscripcion_id, tarjeta_id y valoracion
+   * ("Repetir", "Difícil", "Buena" o "Fácil"; la valida EstudioService).
+   * @param {import('express').Response} res - 200 con el progreso SM-2 actualizado de la tarjeta,
+   * 400 si falta algún campo o los ids no son válidos, 403 si la inscripción no es del estudiante
+   * del token, o el status del error que lance el servicio.
+   */
   async registrarValoracion(req, res) {
     try {
       const { inscripcion_id, tarjeta_id, valoracion } = req.body;

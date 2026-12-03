@@ -28,7 +28,9 @@ export function rutaNoEncontrada(_req, res) {
 /**
  * @brief Manejador de errores de Express (4 argumentos). Atiende los errores de express.json
  * (body mal formado o demasiado grande) y cualquier otro error que llegue sin respuesta.
- * @param {Error & { status?: number, type?: string }} err - Error recibido.
+ * @param {Error} err - Error recibido.
+ * @param {number} [err.status] - Status HTTP que trae el error, si lo trae.
+ * @param {string} [err.type] - Tipo que pone express.json (ej. entity.parse.failed).
  * @param {import('express').Request} req
  * @param {import('express').Response} res
  * @param {import('express').NextFunction} next

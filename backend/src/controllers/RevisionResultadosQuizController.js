@@ -9,6 +9,15 @@ import { RevisionResultadosQuizService }
 import { leerIdRuta } from '../utils/validacion.js';
 
 export const RevisionResultadosQuizController = {
+  /**
+   * @brief HU-022: resumen de resultados de un quiz para el panel docente.
+   * GET /api/v1/quizzes/:id/teacher-results (solo docente, ver quizRoutes.js)
+   *
+   * @param {import('express').Request} req - req.params.id: id del quiz.
+   * @param {import('express').Response} res - 200 con el resumen que arma
+   * RevisionResultadosQuizService, 400 si el id no es un entero válido, 403/404 según el
+   * servicio; cualquier otro error responde 500 con un mensaje genérico (sin detalles internos).
+   */
   async consultarResumen(req, res) {
     try {
       const quizId = leerIdRuta(req.params.id);

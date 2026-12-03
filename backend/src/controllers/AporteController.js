@@ -97,7 +97,9 @@ function validarDatosAporte(body) {
 
 /**
  * @brief Traduce la foreign key violada al guardar un aporte a una respuesta 404.
- * @param {Error & { code?: string, constraint?: string }} error - Error de PostgreSQL.
+ * @param {Error} error - Error de PostgreSQL.
+ * @param {string} [error.code] - SQLSTATE del error (23503 = foreign key violada).
+ * @param {string} [error.constraint] - Nombre de la foreign key violada.
  * @return {{ error: string, code: string } | null} Cuerpo del 404, o null si no es una foreign key.
  */
 function respuestaReferenciaInexistente(error) {
@@ -132,6 +134,13 @@ export const AporteController = {
     }
   },
 
+  /**
+   * @brief Consulta un aporte por id. GET /api/v1/aportes/:id (docente o estudiante)
+   *
+   * @param {import('express').Request} req - req.params.id: id del aporte.
+   * @param {import('express').Response} res - 200 con el aporte, 400 si el id no es un entero
+   * válido, 404 CONTRIBUTION_NOT_FOUND si no existe, 500 ante error inesperado.
+   */
   async obtenerPorId(req, res) {
     try {
       const id = leerIdRuta(req.params.id);
@@ -148,6 +157,13 @@ export const AporteController = {
     }
   },
 
+  /**
+   * @brief Lista todos los aportes. GET /api/v1/aportes (docente o estudiante)
+   *
+   * @param {import('express').Request} req - No se usa (sin filtros ni paginación).
+   * @param {import('express').Response} res - 200 con el arreglo de aportes, 500 ante error
+   * inesperado.
+   */
   async listar(req, res) {
     try {
       const aportes = await AporteRepository.listar();
@@ -261,6 +277,13 @@ export const AporteController = {
     }
   },
 
+  /**
+   * @brief Elimina un aporte. DELETE /api/v1/aportes/:id (solo docente)
+   *
+   * @param {import('express').Request} req - req.params.id: id del aporte.
+   * @param {import('express').Response} res - 200 con { eliminado: true }, 400 si el id no es un
+   * entero válido, 404 CONTRIBUTION_NOT_FOUND si no existe, 500 ante error inesperado.
+   */
   async eliminar(req, res) {
     try {
       const id = leerIdRuta(req.params.id);
