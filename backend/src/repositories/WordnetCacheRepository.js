@@ -1,5 +1,17 @@
+/**
+ * @file WordnetCacheRepository.js
+ * @brief HU-011 (CA-11.2): repositorio de la caché de WordNet (tabla wordnet_cache). Guarda cada
+ * sentido de una palabra para no volver a consultar WordNet la próxima vez.
+ */
+
 import { pool } from '../config/db.js';
 
+/**
+ * @brief Convierte una columna JSON de wordnet_cache (sinonimos, hiperonimos, hiponimos, familia)
+ * en un arreglo. Acepta el arreglo ya parseado o el texto JSON.
+ * @param {*} value - Valor de la columna.
+ * @return {Array} El arreglo, o [] si está vacío o no es un arreglo JSON válido.
+ */
 function parseJsonArray(value) {
   if (!value) {
     return [];
@@ -19,7 +31,10 @@ function parseJsonArray(value) {
 
 export const WordnetCacheRepository = {
   /**
-   * Busca todos los sentidos almacenados para una palabra.
+   * @brief Busca todos los sentidos almacenados para una palabra.
+   * @param {string} palabra - Palabra en inglés, tal como se guardó.
+   * @return {Promise<Object[]>} Sentidos ordenados por número, con sus listas ya convertidas en
+   * arreglos (vacío si la palabra no está en caché).
    */
   async buscarPorPalabra(palabra) {
     const { rows } = await pool.query(
@@ -60,9 +75,14 @@ export const WordnetCacheRepository = {
   },
 
   /**
-   * Guarda o actualiza un sentido de WordNet.
+   * @brief Guarda o actualiza un sentido de WordNet.
    *
-   * La restricción UNIQUE(palabra, sentido) evita duplicados.
+   * La restricción UNIQUE(palabra, sentido) evita duplicados: si el sentido ya existe se
+   * actualizan sus datos y la fecha de consulta.
+   * @param {Object} sentido - palabra, sentido, categoria_gramatical, definicion y las listas
+   * sinonimos, hiperonimos, hiponimos y familia (por defecto vacías); fuente por defecto
+   * 'WordNet 3.1'.
+   * @return {Promise<Object>} El sentido guardado, con sus listas como arreglos.
    */
   async guardarSense({
     palabra,

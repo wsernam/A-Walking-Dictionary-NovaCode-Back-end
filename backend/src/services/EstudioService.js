@@ -1,3 +1,9 @@
+/**
+ * @file EstudioService.js
+ * @brief HU-010 (HU-4.1): sesión de repaso con repetición espaciada. Arma la lista de tarjetas a
+ * repasar y guarda cada valoración en progreso_estudio con el resultado de SM2Service.
+ */
+
 import { InscripcionRepository } from '../repositories/InscripcionRepository.js';
 import { EstudioRepository } from '../repositories/EstudioRepository.js';
 import { ProgresoEstudioRepository } from '../repositories/ProgresoEstudioRepository.js';
@@ -5,7 +11,7 @@ import { SM2Service } from './SM2Service.js';
 
 export const EstudioService = {
   /**
-   * Inicia una sesión de repaso para un estudiante.
+   * @brief CA-10.1: inicia una sesión de repaso para un estudiante.
    *
    * Devuelve TODAS las tarjetas aprobadas de los mazos disponibles para el
    * curso de la inscripción, para que el estudiante pueda repasar cuantas
@@ -14,6 +20,12 @@ export const EstudioService = {
    *   2. Las que nunca ha estudiado.
    *   3. El resto, primero las que más le cuestan (menor factor de facilidad).
    * Decisión del equipo (2026-09-30), ver CHANGELOG_BACKEND.md.
+   *
+   * @param {number} inscripcion_id - Inscripción del estudiante (ya validada por el controlador).
+   * @return {Promise<Object>} { inscripcion_id, total_tarjetas, tarjetas }; cada tarjeta trae su
+   * progreso SM-2 (null si nunca la ha estudiado).
+   * @throws {Error} 404 ENROLLMENT_NOT_FOUND si la inscripción no existe, 400 ENROLLMENT_INACTIVE
+   * si no está activa.
    */
   async iniciarSesion(inscripcion_id) {
     const inscripcion = await InscripcionRepository.obtenerPorId(inscripcion_id);
@@ -61,6 +73,7 @@ export const EstudioService = {
       }
     }
 
+    // Fecha del próximo repaso de una tarjeta con progreso (época 0 si no tiene), para ordenar.
     const fechaRepaso = (t) => new Date(t.progreso.fecha_proximo_repaso ?? 0);
 
     vencidas.sort((a, b) => fechaRepaso(a) - fechaRepaso(b));
@@ -80,8 +93,16 @@ export const EstudioService = {
   },
 
   /**
-   * Registra la valoración del estudiante sobre una tarjeta
+   * @brief CA-10.2: registra la valoración del estudiante sobre una tarjeta
    * y actualiza su progreso mediante SM-2.
+   *
+   * La próxima fecha de repaso es hoy más el intervalo en días que calcula SM2Service.
+   * @param {number} inscripcion_id - Inscripción del estudiante.
+   * @param {number} tarjeta_id - Tarjeta valorada.
+   * @param {string} valoracion - "Repetir", "Difícil", "Buena" o "Fácil".
+   * @return {Promise<Object>} El progreso guardado en progreso_estudio.
+   * @throws {Error} 404 STUDY_CARD_NOT_AVAILABLE si la tarjeta no está entre las que puede
+   * repasar esa inscripción, o 400 STUDY_INVALID_RATING si la valoración no es válida.
    */
   async registrarValoracion(inscripcion_id, tarjeta_id, valoracion) {
     const tarjeta = await EstudioRepository.listarTarjetasDisponibles(

@@ -131,11 +131,13 @@ export function crearMaquetador(doc, fuentes, tituloCorrido) {
   let pagina = doc.addPage(PAGE_SIZE);
   let y = ALTO_PAGINA - MARGEN;
 
+  // Página nueva sin encabezado corrido (la usa la hoja de respuestas del quiz).
   function paginaLimpia() {
     pagina = doc.addPage(PAGE_SIZE);
     y = ALTO_PAGINA - MARGEN;
   }
 
+  // Página de continuación: franja azul, título corrido y línea divisoria.
   function nuevaPagina() {
     paginaLimpia();
     pagina.drawRectangle({ x: 0, y: ALTO_PAGINA - 4, width: ANCHO_PAGINA, height: 4, color: COLORES.azul });

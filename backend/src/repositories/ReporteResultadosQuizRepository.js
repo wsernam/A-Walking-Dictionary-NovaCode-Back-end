@@ -1,5 +1,9 @@
-// Repositorio del reporte de resultados por quiz (HU-021): consultas de solo lectura sobre
-// "quiz", "curso", "inscripcion", "usuario", "resultado_quiz", "pregunta_quiz" y "respuesta_quiz".
+/**
+ * @file ReporteResultadosQuizRepository.js
+ * @brief Repositorio del reporte de resultados por quiz (HU-021): consultas de solo lectura sobre
+ * "quiz", "curso", "inscripcion", "usuario", "resultado_quiz", "pregunta_quiz" y "respuesta_quiz".
+ */
+
 import { pool } from '../config/db.js';
 
 export const ReporteResultadosQuizRepository = {

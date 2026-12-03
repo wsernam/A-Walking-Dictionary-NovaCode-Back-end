@@ -12,6 +12,13 @@ import { CursoRepository } from '../repositories/CursoRepository.js';
 import { authDeshabilitado } from '../middleware/autenticacionMiddleware.js';
 import { esFechaValida, leerIdRuta } from '../utils/validacion.js';
 
+/**
+ * @brief Quita codigo_acceso del curso si quien consulta no es docente, para que un estudiante
+ * no pueda leer el código e inscribir a otros (auditoría OWASP H-02).
+ * @param {Object} curso - Fila del curso.
+ * @param {import('express').Request} req - Petición (req.usuario con la sesión, si hay).
+ * @return {Object} El curso completo para la docente, o sin codigo_acceso para los demás.
+ */
 const ocultarCodigo = (curso, req) => {
   if (req.usuario?.rol === 'docente') {
     return curso;
@@ -152,6 +159,14 @@ export const CursoController = {
     }
   },
 
+  /**
+   * @brief Actualiza un curso con los campos del body.
+   * @note Sin ruta montada todavía (ver la nota de la cabecera del archivo).
+   *
+   * @param {import('express').Request} req - req.params.id y en req.body los campos a cambiar.
+   * @param {import('express').Response} res - 200 con el curso actualizado, 400 si el id no es
+   * numérico, 404 COURSE_NOT_FOUND si no existe, 500 ante error inesperado.
+   */
   async actualizar(req, res) {
     try {
       const id = leerIdRuta(req.params.id);
@@ -168,6 +183,14 @@ export const CursoController = {
     }
   },
 
+  /**
+   * @brief Elimina un curso.
+   * @note Sin ruta montada todavía (ver la nota de la cabecera del archivo).
+   *
+   * @param {import('express').Request} req - req.params.id: id del curso.
+   * @param {import('express').Response} res - 200 con { eliminado: true }, 400 si el id no es
+   * numérico, 404 COURSE_NOT_FOUND si no existe, 500 ante error inesperado.
+   */
   async eliminar(req, res) {
     try {
       const id = leerIdRuta(req.params.id);

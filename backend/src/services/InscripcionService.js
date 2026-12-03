@@ -1,10 +1,21 @@
+/**
+ * @file InscripcionService.js
+ * @brief HU-014 (HU-5.3): inscripción de estudiantes en un curso, por código de acceso
+ * (CA-14.1) o por asignación directa de la docente con el correo del estudiante (CA-14.2).
+ */
+
 import { randomInt } from 'node:crypto';
 import { CursoRepository } from '../repositories/CursoRepository.js';
 import { UsuarioRepository } from '../repositories/UsuarioRepository.js';
 import { InscripcionRepository } from '../repositories/InscripcionRepository.js';
 
-// Auditoría OWASP H-11: el código da acceso al curso, así que se genera con aleatoriedad
-// criptográfica (node:crypto) y no con Math.random, que es predecible.
+/**
+ * @brief Genera un código de acceso de 8 caracteres (sin 0, O, 1 ni I, que se confunden).
+ *
+ * Auditoría OWASP H-11: el código da acceso al curso, así que se genera con aleatoriedad
+ * criptográfica (node:crypto) y no con Math.random, que es predecible.
+ * @return {string} El código.
+ */
 function generarCodigo() {
   const caracteres = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let codigo = '';
@@ -20,7 +31,11 @@ function generarCodigo() {
 export const InscripcionService = {
 
   /**
-   * Genera un código de acceso único para un curso.
+   * @brief CA-14.1: genera un código de acceso único para un curso y lo guarda (reemplaza el
+   * anterior). Si el código ya lo tiene otro curso, genera otro.
+   * @param {number} id_curso - Id del curso.
+   * @return {Promise<Object>} { id_curso, codigo_acceso }.
+   * @throws {Error} 404 COURSE_NOT_FOUND si el curso no existe.
    */
   async generarCodigoAcceso(id_curso) {
     const curso = await CursoRepository.obtenerPorId(id_curso);
@@ -52,7 +67,12 @@ export const InscripcionService = {
   },
 
   /**
-   * Inscribe un estudiante mediante código de acceso.
+   * @brief CA-14.1: inscribe un estudiante mediante código de acceso (inscripción 'activa').
+   * @param {number} estudiante_id - id_usuario del estudiante (del token).
+   * @param {string} codigo_acceso - Código que le compartió la docente.
+   * @return {Promise<Inscripcion>} La inscripción creada.
+   * @throws {Error} 404 STUDENT_NOT_FOUND, 400 USER_NOT_STUDENT si el usuario no es estudiante,
+   * 404 ENROLL_INVALID_CODE si ningún curso tiene ese código, o 409 ENROLL_ALREADY_ENROLLED.
    */
   async inscribirsePorCodigo(estudiante_id, codigo_acceso) {
 
@@ -105,7 +125,13 @@ export const InscripcionService = {
   },
 
   /**
-   * Asigna directamente un estudiante a un curso mediante su correo.
+   * @brief CA-14.2: la docente asigna directamente un estudiante a un curso mediante su correo
+   * (inscripción 'activa').
+   * @param {number} id_curso - Id del curso.
+   * @param {string} email - Correo del estudiante (ya registrado en la plataforma).
+   * @return {Promise<Inscripcion>} La inscripción creada.
+   * @throws {Error} 404 COURSE_NOT_FOUND, 404 STUDENT_NOT_FOUND, 400 USER_NOT_STUDENT o
+   * 409 ENROLL_ALREADY_ENROLLED.
    */
   async asignarPorCorreo(id_curso, email) {
 

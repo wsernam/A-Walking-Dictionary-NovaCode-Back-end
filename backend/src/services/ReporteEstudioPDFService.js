@@ -114,6 +114,7 @@ function bloqueEstudiante(p, yTop, e, fuentes) {
         if (indice % 2 === 1) {
           p.drawRectangle({ x: MARGEN, y: b, width: ANCHO_UTIL, height: ALTO_FILA, color: COLORES.fondo });
         }
+        // Escribe una celda de la fila en la columna x.
         const dibujar = (texto, x) => p.drawText(texto, {
           x, y: b + 5, size: 9.5, font: fuentes.texto, color: COLORES.texto,
         });

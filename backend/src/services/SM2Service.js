@@ -1,20 +1,15 @@
-// SM2Service.js
-// Pendiente: algoritmo SM-2 de repetición espaciada, cálculo de próxima fecha de repaso según facilidad de recuerdo
-// Historia de Usuario: HU-010
-// Endpoint relacionado: POST /api/v1/study/review-session
-// Almacenamiento: tabla progreso_estudio
-// SM2Service.js
-// HU-010: Repaso con repetición espaciada (SM-2)
-//
-// Se encarga únicamente de calcular el nuevo estado de repetición
-// de una tarjeta a partir de la valoración del estudiante.
-//
-// Valoraciones:
-// - Repetir
-// - Difícil
-// - Buena
-// - Fácil
+/**
+ * @file SM2Service.js
+ * @brief HU-010: Repaso con repetición espaciada (algoritmo SM-2).
+ *
+ * Se encarga únicamente de calcular el nuevo estado de repetición de una tarjeta a partir de la
+ * valoración del estudiante; guardar el resultado en la tabla progreso_estudio lo hace
+ * EstudioService. Endpoint relacionado: POST /api/v1/study/review-session/review.
+ *
+ * Valoraciones y su calidad SM-2 (0-5): Repetir = 1, Difícil = 3, Buena = 4, Fácil = 5.
+ */
 
+/** @brief Valoraciones que acepta el repaso (CA-10.2), tal como las envía el frontend. */
 const VALORACIONES = {
   REPETIR: 'Repetir',
   DIFICIL: 'Difícil',
@@ -22,6 +17,12 @@ const VALORACIONES = {
   FACIL: 'Fácil',
 };
 
+/**
+ * @brief Convierte la valoración del estudiante en la calidad de respuesta de SM-2 (0-5).
+ * @param {string} valoracion - "Repetir", "Difícil", "Buena" o "Fácil".
+ * @return {number} 1, 3, 4 o 5.
+ * @throws {Error} status 400 STUDY_INVALID_RATING si la valoración no es una de las cuatro.
+ */
 function obtenerCalidad(valoracion) {
   switch (valoracion) {
     case VALORACIONES.REPETIR:
@@ -47,6 +48,13 @@ function obtenerCalidad(valoracion) {
   }
 }
 
+/**
+ * @brief Fórmula de SM-2 para el factor de facilidad:
+ * EF' = EF + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)), con un mínimo de 1.3.
+ * @param {number|null} factorActual - Factor guardado (2.5 si la tarjeta es nueva).
+ * @param {number} calidad - Calidad de la respuesta (q), de obtenerCalidad().
+ * @return {number} El factor nuevo, redondeado a 2 decimales.
+ */
 function calcularFactorFacilidad(factorActual, calidad) {
   const factor = Number(factorActual) || 2.5;
 
@@ -59,7 +67,10 @@ function calcularFactorFacilidad(factorActual, calidad) {
 
 export const SM2Service = {
   /**
-   * Calcula el nuevo progreso de una tarjeta según SM-2.
+   * @brief CA-10.2: calcula el nuevo progreso de una tarjeta según SM-2.
+   *
+   * "Repetir" reinicia el ciclo (repeticiones 0, intervalo 1 día). Con las demás valoraciones el
+   * intervalo es 1 día la primera vez, 6 la segunda y después el anterior por el factor.
    *
    * @param {Object} datos
    * @param {number|null} datos.factor_facilidad

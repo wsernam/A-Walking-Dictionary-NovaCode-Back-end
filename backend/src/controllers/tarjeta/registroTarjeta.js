@@ -23,7 +23,8 @@ import { DeduplicacionService } from '../../services/DeduplicacionService.js';
  * @param {import('express').Request} req - Petición (req.usuario con la sesión).
  * @param {Object} mazo - Mazo al que se aporta (usa mazo.curso_id).
  * @param {*} inscripcion_id - inscripcion_id del body (solo con DISABLE_AUTH).
- * @return {Promise<{inscripcionId?:number, rechazo?:{status:number, body:Object}}>}
+ * @return {Promise<Object>} { inscripcionId } con la inscripción encontrada, o
+ * { rechazo: { status, body } } con la respuesta de error a enviar.
  */
 export async function resolverInscripcionAutora(req, mazo, inscripcion_id) {
   if (authDeshabilitado()) {

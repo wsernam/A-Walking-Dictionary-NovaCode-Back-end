@@ -13,6 +13,18 @@ import { errorApi } from '../utils/codigosError.js';
 
 
 export const RevisionResultadosQuizService = {
+  /**
+   * @brief HU-022: resumen de resultados de un quiz para el panel docente.
+   *
+   * Incluye a todos los inscritos en el curso del quiz (los que no lo presentaron con
+   * presento = false), las estadísticas del grupo (participación, promedio, nota máxima y
+   * mínima) y las preguntas ordenadas de mayor a menor porcentaje de error.
+   * @note Solo lectura. No comprueba que el quiz sea de un curso de la docente que consulta: el
+   * acceso lo controla la ruta (authenticate + requireRole('docente')).
+   * @param {number} quizId - Id del quiz, ya validado por el controlador.
+   * @return {Promise<Object>} { quiz, estadisticas, resultados, dificultad_preguntas }.
+   * @throws {Error} 404 QUIZ_NOT_FOUND si el quiz no existe.
+   */
   async consultarResumen(quizId) {
     const quiz = await Repository.obtenerQuiz(quizId);
 
@@ -108,6 +120,12 @@ export const RevisionResultadosQuizService = {
  *
  * Solo lectura. La autorización docente se realiza
  * en la ruta mediante authenticate y requireRole.
+ * @param {number} quizId - Id del quiz.
+ * @param {number} resultadoId - Id del resultado (intento) del estudiante.
+ * @return {Promise<Object>} { quiz, resultado, preguntas }; cada pregunta trae la respuesta del
+ * estudiante (null si no respondió) y la correcta, ordenadas por orden.
+ * @throws {Error} 404 QUIZ_NOT_FOUND, o 404 QUIZ_RESULT_NOT_FOUND si el resultado no existe o es
+ * de otro quiz.
  */
 async consultarRespuestas(quizId, resultadoId) {
   // 1. Comprobar que el quiz exista.

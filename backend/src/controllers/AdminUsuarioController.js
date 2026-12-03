@@ -15,10 +15,17 @@ function leerId(req) {
   return Number.isSafeInteger(id) && id >= 1 && id <= ID_MAXIMO ? id : null;
 }
 
+/**
+ * @brief Responde con el status y el código que trae el error de AdminUsuarioService (500 si no
+ * trae status).
+ * @param {import('express').Response} res - Respuesta HTTP.
+ * @param {Error} error - Error lanzado por el servicio (con status y code si son propios).
+ */
 function responderError(res, error) {
   res.status(error.status || 500).json({ error: error.message, code: error.code });
 }
 
+/** @brief Responde 400 ADMIN_INVALID_ID cuando el :id de la ruta no es un entero válido. */
 const idInvalido = (res) => res.status(400).json({ error: 'id inválido', code: 'ADMIN_INVALID_ID' });
 
 export const AdminUsuarioController = {

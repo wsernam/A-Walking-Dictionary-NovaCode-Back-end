@@ -127,6 +127,7 @@ function dibujarFila(m, fuentes, e, indice) {
   if (indice % 2 === 1) {
     p.drawRectangle({ x: MARGEN, y: base, width: ANCHO_UTIL, height: ALTO_FILA, color: COLORES.fondo });
   }
+  // Escribe una celda de la fila en la columna x.
   const dibujar = (texto, x, fuente = fuentes.texto, color = COLORES.texto) =>
     p.drawText(texto, { x, y: base + 6, size: 9, font: fuente, color });
 

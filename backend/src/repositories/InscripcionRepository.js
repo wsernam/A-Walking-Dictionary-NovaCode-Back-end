@@ -1,10 +1,19 @@
-// Repositorio de Inscripcion: acceso a datos para la tabla "inscripcion" del DER oficial.
-// (curso_id, estudiante_id) es único según el DER.
+/**
+ * @file InscripcionRepository.js
+ * @brief Repositorio de Inscripcion: acceso a datos para la tabla "inscripcion" del DER oficial
+ * (HU-014). (curso_id, estudiante_id) es único según el DER.
+ */
 
 import { pool } from '../config/db.js';
 import { Inscripcion } from '../models/Inscripcion.js';
 
 export const InscripcionRepository = {
+  /**
+   * @brief Inscribe a un estudiante en un curso.
+   * @param {Object} datos - curso_id, estudiante_id, fecha_inscripcion y estado.
+   * @return {Promise<Inscripcion>} La inscripción creada. Si el estudiante ya estaba inscrito en
+   * ese curso, PostgreSQL rechaza el INSERT con 23505 (índice único curso_id + estudiante_id).
+   */
   async crear(datos) {
     const {
       curso_id,
@@ -33,6 +42,11 @@ export const InscripcionRepository = {
     return new Inscripcion(rows[0]);
   },
 
+  /**
+   * @brief Busca una inscripción por su id.
+   * @param {number} id_inscripcion - Id de la inscripción.
+   * @return {Promise<Inscripcion|null>} La inscripción, o null si no existe.
+   */
   async obtenerPorId(id_inscripcion) {
     const { rows } = await pool.query(
       'SELECT * FROM inscripcion WHERE id_inscripcion = $1',
@@ -44,6 +58,13 @@ export const InscripcionRepository = {
       : null;
   },
 
+  /**
+   * @brief Busca la inscripción de un estudiante en un curso. Se usa para comprobar que el
+   * estudiante pertenece al curso antes de aportar, estudiar o responder un quiz.
+   * @param {number} curso_id - Id del curso.
+   * @param {number} estudiante_id - id_usuario del estudiante.
+   * @return {Promise<Inscripcion|null>} La inscripción, o null si no está inscrito.
+   */
   async obtenerPorCursoYEstudiante(
     curso_id,
     estudiante_id
@@ -83,6 +104,10 @@ export const InscripcionRepository = {
     return rows[0] || null;
   },
 
+  /**
+   * @brief Lista todas las inscripciones, sin filtros.
+   * @return {Promise<Inscripcion[]>} Todas las inscripciones.
+   */
   async listar() {
     const { rows } = await pool.query(
       'SELECT * FROM inscripcion'
@@ -93,6 +118,13 @@ export const InscripcionRepository = {
     );
   },
 
+  /**
+   * @brief Estudiantes inscritos en un curso, ordenados por nombre, con cuántas palabras creó
+   * cada uno (aportes de tipo 'creada'; las coautorías no cuentan).
+   * @param {number} curso_id - Id del curso.
+   * @return {Promise<Object[]>} Filas con id_usuario, nombre_completo, nivel_ingles,
+   * codigo_estudiantil y palabras_aportadas.
+   */
   async listarEstudiantesPorCurso(curso_id) {
     const { rows } = await pool.query(
       `SELECT
@@ -121,6 +153,12 @@ export const InscripcionRepository = {
     return rows;
   },
 
+  /**
+   * @brief Reemplaza todos los campos de una inscripción.
+   * @param {number} id_inscripcion - Id de la inscripción.
+   * @param {Object} datos - curso_id, estudiante_id, fecha_inscripcion y estado.
+   * @return {Promise<Inscripcion|null>} La inscripción actualizada, o null si no existe.
+   */
   async actualizar(
     id_inscripcion,
     datos
@@ -155,6 +193,11 @@ export const InscripcionRepository = {
       : null;
   },
 
+  /**
+   * @brief Elimina una inscripción por su id.
+   * @param {number} id_inscripcion - Id de la inscripción.
+   * @return {Promise<boolean>} true si se eliminó.
+   */
   async eliminar(id_inscripcion) {
     const { rowCount } = await pool.query(
       `DELETE FROM inscripcion

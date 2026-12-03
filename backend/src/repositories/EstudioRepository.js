@@ -1,3 +1,9 @@
+/**
+ * @file EstudioRepository.js
+ * @brief HU-010 (HU-4.1): consultas del repaso SM-2 sobre las tarjetas que un estudiante puede
+ * estudiar (tarjeta, mazo e inscripcion del DER oficial).
+ */
+
 import { pool } from '../config/db.js';
 
 export const EstudioRepository = {
